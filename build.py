@@ -121,6 +121,26 @@ def gcc_major(path):
     m = re.search(r"(\d+)\.\d+\.\d+", v)
     return int(m.group(1)) if m else 0
 
+def supports_expected(cxx, extra_flags=()):
+    # 版本号达标不代表 std::expected 可用：clang 18 + libstdc++ 13 的组合里
+    # libstdc++ 的 <expected> 以 __cpp_concepts >= 202002L 为门槛，而 clang 至今只报 201907，
+    # 结果就是"clang 18 满足 16+"却在编译期缺 std::expected。这里直接实测一次。
+    src = "#include <expected>\n" \
+          "int main() { std::expected<int, int> value = 0; return *value; }\n"
+    try:
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".cc", delete=False) as f:
+            f.write(src)
+            path = f.name
+        try:
+            r = subprocess.run([cxx, "-std=c++23", *extra_flags, "-fsyntax-only", path],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+            return r.returncode == 0
+        finally:
+            os.unlink(path)
+    except Exception:
+        return False
+
 def run_cmd(cmd):
     info("运行: " + " ".join(cmd))
     r = subprocess.run(cmd)
@@ -208,10 +228,17 @@ def configure_linux():
     info("Configuring for Linux...")
     cxx = ""
     cc = ""
+    clang_cxx_flags = []
     for c in ("clang++-22", "clang++-21", "clang++-20", "clang++-19", "clang++-18", "clang++"):
-        if which(c):
-            if clang_major(c) >= 16:
+        if which(c) and clang_major(c) >= 16:
+            # 先按默认标准库实测；不行再试 libc++（Ubuntu 上 clang 默认配 libstdc++，
+            # 它的 __cpp_concepts 达不到 <expected> 的门槛，装 libc++-18-dev 后即可编译）。
+            if supports_expected(c):
                 cxx = which(c)
+                break
+            if supports_expected(c, ("-stdlib=libc++",)):
+                cxx = which(c)
+                clang_cxx_flags = ["-stdlib=libc++"]
                 break
     if not cxx:
         for c in ("g++-14", "g++-13", "g++-12", "g++"):
@@ -224,12 +251,23 @@ def configure_linux():
             "    项目使用 C++23 std::expected，gcc-11 及更早版本缺少 <expected> 头。\n"
             "    Ubuntu 24.04: sudo apt install g++     （默认 gcc-13）\n"
             "    Ubuntu 22.04: sudo apt install g++-12  或升级发行版")
-    cc = cxx.replace("clang++", "clang")
-    if not (cc and which(cc)):
+    # 由 C++ 编译器名推导 C 编译器：g++-13 -> gcc-13、clang++-18 -> clang-18。
+    # 不能直接把 g++ 传给 CMAKE_C_COMPILER，否则 CMake 会报 "C compiler is a C++ compiler"。
+    cxx_base = os.path.basename(cxx)
+    if "clang++" in cxx_base:
+        cc = which(cxx_base.replace("clang++", "clang")) or ""
+    elif "g++" in cxx_base:
+        cc = which(cxx_base.replace("g++", "gcc")) or ""
+    else:
+        cc = ""
+    if not cc:
         cc = which("gcc") or cxx
     CMAKE_EXTRA_ARGS.extend(["-DCMAKE_C_COMPILER=" + cc, "-DCMAKE_CXX_COMPILER=" + cxx])
+    if clang_cxx_flags:
+        # 只影响 C++；CMake 的 CXX 目标在编译与链接时都会带上该标志
+        CMAKE_EXTRA_ARGS.append("-DCMAKE_CXX_FLAGS=" + " ".join(clang_cxx_flags))
     BUILD_JOBS = num_cpus()
-    ok("Linux ready (" + os.path.basename(cxx) + ")")
+    ok("Linux ready (" + os.path.basename(cxx) + (" + libc++" if clang_cxx_flags else "") + ")")
 
     # 轻量依赖预检：只提示不自动安装，避免在脚本里乱动系统包。
     # 真正的硬校验仍由 CMake 完成（find_package(Vulkan REQUIRED) / glfw 头文件）。

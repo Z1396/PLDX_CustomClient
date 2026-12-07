@@ -158,6 +158,7 @@ public:  // 以下为 PlatformBackend 接口的公开实现
 
         DestroyDynamicTextureSet(udp_video_textures_);  // 销毁 UDP 双缓冲纹理
         DestroyVulkanTexture(mini_map_texture_);  // 销毁小地图纹理
+        DestroyVulkanTexture(mini_map_terrain_texture_);  // 销毁地形分层叠加层纹理
 
         ImGui_ImplVulkan_Shutdown();  // 关闭 ImGui Vulkan 后端
         ImGui_ImplGlfw_Shutdown();  // 关闭 ImGui GLFW 后端
@@ -280,10 +281,14 @@ public:  // 以下为 PlatformBackend 接口的公开实现
      * @return true 上传成功，false 槽位不支持或上传失败。
      */
     [[nodiscard]] bool UploadTexture(const RoboGo::app::TextureSlot slot, const RoboGo::resource::DecodedImage &image) override {
-        if (slot != RoboGo::app::TextureSlot::MiniMap) {  // 仅小地图接受 DecodedImage
-            return false;  // 槽位不支持，返回失败
+        // 两张静态图：小地图底图、地形分层叠加层。都只在启动时上传一次。
+        if (slot == RoboGo::app::TextureSlot::MiniMap) {  // 小地图底图
+            return UploadStaticTexture(mini_map_texture_, image.pixels.data(), image.width, image.height);  // 把解码出的像素上传为小地图静态纹理
         }
-        return UploadStaticTexture(mini_map_texture_, image.pixels.data(), image.width, image.height);  // 把解码出的像素上传为小地图静态纹理
+        if (slot == RoboGo::app::TextureSlot::MiniMapTerrain) {  // 地形分层叠加层（按 M 键开关）
+            return UploadStaticTexture(mini_map_terrain_texture_, image.pixels.data(), image.width, image.height);  // 上传为叠加层静态纹理
+        }
+        return false;  // 视频槽不接受已解码图像
     }  // 结束 UploadTexture（解码图像重载）
 
     /**
@@ -298,6 +303,8 @@ public:  // 以下为 PlatformBackend 接口的公开实现
                 return BuildTextureView(udp_video_textures_.textures[udp_video_textures_.current_index]);  // 取当前正在显示的那一张 UDP 纹理
             case RoboGo::app::TextureSlot::MiniMap:  // 小地图槽
                 return BuildTextureView(mini_map_texture_);  // 小地图是静态纹理，直接取它
+            case RoboGo::app::TextureSlot::MiniMapTerrain:  // 地形分层叠加槽
+                return BuildTextureView(mini_map_terrain_texture_);  // 叠加层同样是静态纹理
         }
         return {};  // 未命中任何槽位，返回空视图
     }
@@ -1018,6 +1025,7 @@ private:  // 以下为内部实现细节，不对外暴露
     float main_scale_ = 1.0f;  // 主显示器 DPI 内容缩放因子，用于窗口尺寸与字号缩放
     LinuxDynamicTextureSet udp_video_textures_;  // UDP 图传视频流的双缓冲纹理
     LinuxVideoTexture mini_map_texture_;  // 小地图静态纹理
+    LinuxVideoTexture mini_map_terrain_texture_;  // 地形分层叠加层静态纹理（按 M 键开关）
     bool initialized_ = false;  // 后端已完成 Vulkan/ImGui 初始化并可销毁资源的标志
     bool game_input_captured_ = false;  // 游戏输入捕获状态，启用时窗口独占键鼠输入
 };
