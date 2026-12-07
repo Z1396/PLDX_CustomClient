@@ -411,3 +411,21 @@
   - `rule` TR-20.1: 失焦/断链/控制发布失败时不得继续向机器人发送“按住”状态；看门狗需在 300ms 内触发并可自动恢复。
   - `rule` TR-20.2: 盲操覆盖层必须完整遮挡正常 UI，且 F3/F5 仍可用；图传异常必须有明确遮罩而非静默黑屏。
   - `rule` TR-20.3: 抓包回放需校验 CRC/边界，只回放 MQTT 下行，可按原始时间线/倍速/循环重放。
+
+## Task 21: 可维护性重构第一批
+- **Status**: `completed`
+- **Completion Evidence**:
+  - `State` 拆为 `MatchSnapshot` / `SessionState` / `UiState` 三个头文件；`State` 通过继承保持 `state.xxx` 调用点不变，`main_window.hpp` 从 221 行降到 62 行。
+  - 新增 `CommandActions` UI 动作门面：面板不再 include `io/command_sender.hpp`，36 处直接发送收敛为 `CommandActions::Default()`；Application 启动时 Bind、停止时 Unbind。
+  - F1 装配浮层拆分到 `start_panel_assembly.cpp`；F3 协议页拆成自检/topic 表/指令审计/元数据 4 个区块函数；抽出 `TrimAscii` 到 `app/string_utils.hpp`。
+  - 验证：构建通过；CTest 8/8；Python 22/22；一键门禁 6/6；UI 冒烟截图通过。
+- **第二批（2026-12-07 完成）**:
+  - 登录/队伍选择/MQTT 地址/自动登录拆到 `start_panel_login.cpp`；`start_panel.cpp` 947 行。
+  - 战术地图拆到 `commander_panel_map.cpp`；`commander_panel.cpp` 1,453 行。
+  - 哨兵/飞镖/空中页签拆到 `commander_panel_tabs.cpp`（123 行）；共享控件拆到 `commander_panel_controls.hpp/.cpp`。
+  - 指挥台按栏拆为 `commander_panel_left.cpp`（198 行）/`commander_panel_center.cpp`（267 行）/`commander_panel_right.cpp`（179 行）；布局、绘制原语与建筑数据投影拆到 `commander_panel_layout.hpp/.cpp`；`commander_panel.cpp` 1,719→285 行。
+  - 全量门禁 6/6、CTest 8/8、Python 22/22 通过。
+- **Remaining（后续批次）**:
+  - 平台后端公共层（需 Windows 构建环境验证）。
+- **Priority**: medium
+- **Depends On**: Task 19、Task 20

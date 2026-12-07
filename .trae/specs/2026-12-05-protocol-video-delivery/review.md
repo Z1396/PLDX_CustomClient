@@ -74,6 +74,16 @@
 
 ## Review History
 
+### Review R8（可维护性重构第一批）
+- **Result**: `pass`
+- **Scope**: State 拆分、CommandActions 门面、协议页/装配浮层拆分、Trim 去重。
+- **Evidence**: CTest 8/8；Python 22/22；`run_all --with-app --xvfb --fail-on-skip` 6/6；UI 冒烟通过；`main_window.hpp` 221→62 行；`start_panel.cpp` 1,632→947 行；`commander_panel.cpp` 1,719→285 行（布局/地图/页签/控件/三栏拆出）；面板对 `command_sender` 的 include 与直接 `Send*` 调用均为 0。
+- **Findings**:
+  - `State` 用继承做兼容拆分，现有 `state.game_status` 等调用点零改动；新模块可按需只依赖 `MatchSnapshot`。
+  - `CommandActions` 是全局门面，仍不是可注入接口；后续若要多终端/多实例，再升级为注入式 `CommandSink`。
+  - 两个巨型面板已完成物理拆分：`start_panel.cpp` 947 行、`commander_panel.cpp` 285 行；指挥台现按「布局原语 / 左栏 / 中栏 / 右栏 / 地图 / 页签 / 控件」分文件，单文件最大 285 行。
+  - 平台公共层未动：当前环境无法编译 Windows 后端，强行抽层无法验证。
+
 ### Review R7（P0 失效安全/盲操/图传降级/抓包回放）
 - **Result**: `pass`
 - **Scope**: Task 20：F5 盲操覆盖层、300ms 控制看门狗、断链指令取消、图传断流遮罩、`network_capture.bin` 回放。

@@ -5,6 +5,7 @@
 //   原先地址只存在内存里，每次启动都要重新输入，现场输错一位就白折腾半天。这里把
 //   "上一次成功登录的地址"写进用户配置目录，下次启动直接预填。
 #include "config.hpp"  // 本模块头文件
+#include "string_utils.hpp"  // TrimAscii：统一裁剪首尾空白
 namespace RoboGo::app {  // 进入应用层命名空间
 
 namespace {  // 匿名命名空间：内部实现细节
@@ -32,24 +33,6 @@ std::filesystem::path ResolveConfigDirectory() {
     return std::filesystem::current_path();  // 兜底：当前工作目录（不会因为取不到环境变量而失败）
 }
 
-/**
- * @brief 去掉字符串首尾的 ASCII 空白。
- */
-std::string Trim(std::string_view text) {
-    const auto is_space = [](char character) {  // 只把空格/制表/回车/换行当空白，避免 locale 依赖
-        return character == ' ' || character == '\t' || character == '\r' || character == '\n';
-    };
-    std::size_t begin = 0;  // 左边界
-    std::size_t end = text.size();  // 右边界（开区间）
-    while (begin < end && is_space(text[begin])) {  // 跳过左侧空白
-        ++begin;  // 右移
-    }
-    while (end > begin && is_space(text[end - 1])) {  // 跳过右侧空白
-        --end;  // 左移
-    }
-    return std::string(text.substr(begin, end - begin));  // 返回裁剪后的副本
-}
-
 }
 
 /**
@@ -71,7 +54,7 @@ std::string ReadConfigValue(std::string_view key) {
 
     std::string line;  // 逐行缓冲
     while (std::getline(stream, line)) {  // 读到文件结束
-        const std::string trimmed = Trim(line);  // 去掉首尾空白
+        const std::string trimmed = TrimAscii(line);  // 去掉首尾空白
         if (trimmed.empty() || trimmed.front() == '#') {  // 空行与注释行
             continue;  // 跳过
         }
@@ -79,10 +62,10 @@ std::string ReadConfigValue(std::string_view key) {
         if (equals == std::string::npos) {  // 没有 '='，不是合法配置行
             continue;  // 跳过
         }
-        if (Trim(std::string_view(trimmed).substr(0, equals)) != key) {  // 键名不匹配
+        if (TrimAscii(std::string_view(trimmed).substr(0, equals)) != key) {  // 键名不匹配
             continue;  // 跳过其它配置项
         }
-        return Trim(std::string_view(trimmed).substr(equals + 1));  // 返回值部分（可能是空串）
+        return TrimAscii(std::string_view(trimmed).substr(equals + 1));  // 返回值部分（可能是空串）
     }
     return {};  // 没找到该项
 }
@@ -92,8 +75,8 @@ std::string ReadConfigValue(std::string_view key) {
  * @note 两行一起写是为了避免保存其中一项时把另一项清掉。
  */
 bool WriteConfigValues(std::string_view mqtt_server, std::string_view radar_wire_format) {
-    const std::string mqtt_value = Trim(mqtt_server);  // 去掉用户输入可能带的空白
-    const std::string radar_value = Trim(radar_wire_format);
+    const std::string mqtt_value = TrimAscii(mqtt_server);  // 去掉用户输入可能带的空白
+    const std::string radar_value = TrimAscii(radar_wire_format);
     if (mqtt_value.empty() && radar_value.empty()) {  // 两项都空，没有可写内容
         return false;  // 视为失败
     }
@@ -153,7 +136,7 @@ std::string LoadConfiguredRadarWireFormat() {
  * @brief 保存 MQTT 服务端地址（保留已有的雷达格式配置）。
  */
 bool SaveConfiguredMqttServer(std::string_view host_port) {
-    const std::string value = Trim(host_port);  // 去掉用户输入可能带的空白
+    const std::string value = TrimAscii(host_port);  // 去掉用户输入可能带的空白
     if (value.empty()) {  // 空值不写，避免把配置清成空
         return false;  // 视为失败
     }
@@ -168,7 +151,7 @@ bool SaveConfiguredMqttServer(std::string_view host_port) {
  * @brief 保存雷达线上格式（保留已有的 MQTT 服务端地址配置）。
  */
 bool SaveConfiguredRadarWireFormat(std::string_view format) {
-    const std::string value = Trim(format);
+    const std::string value = TrimAscii(format);
     if (value.empty()) {
         return false;
     }

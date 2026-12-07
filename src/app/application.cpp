@@ -14,6 +14,7 @@ extern "C" {  // FFmpeg 为 C 接口，需按 C 链接方式包含
 #include "application.hpp"  // 本编译单元的主头文件(声明 ParseLaunchOptions / RunApplication)
 #include <expected>  // std::expected / std::unexpected（C++23）
 #include "app/number_parser.hpp"  // 无异常整数解析（from_chars + std::expected）
+#include "app/string_utils.hpp"  // TrimAscii：统一裁剪首尾空白
 #include "resource/resources.hpp"  // 内嵌图片解码结果与错误原因
 #include "config.hpp"  // 应用级配置：MQTT 服务端地址的持久化读写
 #include "custom_control_publisher.hpp"  // CustomControl 周期下发（敌方血量透传给电控）
@@ -23,6 +24,7 @@ extern "C" {  // FFmpeg 为 C 接口，需按 C 链接方式包含
 #include "video/rgba_image_transform.hpp"  // RGBA 缓冲变换工具(如 180 度旋转)
 #include "video/video_stream_manager.hpp"  // UDP 视频流管理器：绑定端口并解出 AVFrame 回调
 #include "io/controller_input.hpp"  // 外接 RS232 手柄的载荷解码与按键映射（纯逻辑）
+#include "io/command_actions.hpp"  // UI 动作门面（面板不再直接依赖 command_sender）
 #include "io/command_service.hpp"  // 指令预检/限频/审计/回执
 #include "io/referee_frame.hpp"  // 串口帧结构（回调参数类型）
 #include "io/serial_controller.hpp"  // RS232 串口读取（自定义终端的输入外设）
@@ -36,28 +38,11 @@ using RoboGo::app::TextureSlot;     // 纹理槽枚举，定义了视频纹理/�
 using RoboGo::app::TextureView;     // 纹理视图结构体，包含 GPU 句柄与尺寸，用于渲染。
 using RoboGo::app::UiLogMessage;    // UI 日志消息结构体（类型标记 + 文本，不含时间戳；时间是写日志时另存的）。
 using RoboGo::app::VideoFrame;      // 视频帧结构体，包含视频数据、时间戳等。
+using RoboGo::app::TrimAscii;       // 统一的首尾空白裁剪
 namespace perf = RoboGo::app::perf;
 namespace video = RoboGo::video;
 
 constexpr bool kDefaultInvertUdpVideo = false; // UDP 视频是否默认做 180 度旋转
-
-/**
- * @brief 去掉字符串首尾的 ASCII 空白（命令行/配置文件输入都可能带空格）。
- */
-std::string TrimAscii(std::string_view text) {
-    const auto is_space = [](char character) {  // 只认空格/制表/回车/换行，避免 locale 依赖
-        return character == ' ' || character == '\t' || character == '\r' || character == '\n';
-    };
-    std::size_t begin = 0;  // 左边界
-    std::size_t end = text.size();  // 右边界（开区间）
-    while (begin < end && is_space(text[begin])) {  // 跳过左侧空白
-        ++begin;  // 右移
-    }
-    while (end > begin && is_space(text[end - 1])) {  // 跳过右侧空白
-        --end;  // 左移
-    }
-    return std::string(text.substr(begin, end - begin));  // 返回裁剪后的副本
-}
 
 /**
  * @brief 返回默认的 MQTT 服务器地址。
@@ -448,7 +433,8 @@ public:  // 构造初始化各组件，之后由主循环调用 ProcessMessages 
                 } else {
                     SPDLOG_INFO("未配置外接串口手柄（如需启用：--serial COM3）");
                 }
-                // 所有成员构造完成后再绑定指令服务；退出时在 Stop() 中先 Unbind。
+                // 所有成员构造完成后再绑定指令服务与 UI 动作门面；退出时在 Stop() 中先 Unbind。
+                RoboGo::io::CommandActions::Default().Bind(&mqtt_client_);
                 RoboGo::io::CommandService::Default().Bind(
                         [this]() {
                             return mqtt_client_.get_connection_state() ==
@@ -585,6 +571,7 @@ public:  // 构造初始化各组件，之后由主循环调用 ProcessMessages 
             return;  // 已停过则直接返回
         }
         stopped_ = true;  // 标记已停止
+        RoboGo::io::CommandActions::Default().Unbind();  // 解除 UI 动作门面
         RoboGo::io::CommandService::Default().Unbind();  // 先解除指令服务对本客户端的引用
         video_test_stop_.store(true, std::memory_order_relaxed);  // 先让合成视频源停下，避免它继续入队
         if (video_test_thread_.joinable()) {  // 自检线程可能从未启动

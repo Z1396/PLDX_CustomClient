@@ -25,6 +25,7 @@
 | UI 截图校验（Xvfb + scrot + Pillow） | 通过；窗口非全黑，mean≈70–71、peak=255、colors≈9600 |
 | 一键验证 `tests/run_all.py --with-app --xvfb --fail-on-skip` | 通过 6 / 执行 6，失败 0，跳过 0，pass_rate=1.0 |
 | 头文件规范 | 61 个手写头统一为 `.hpp`；构建、CTest、Python、门禁全部回归通过。保留 `gen/messages.pb.h`（protoc 生成）、`sdk/include/rm2027_sdk/rm2027_c.h`（C ABI）、`3rdparty/imgui/include/my_imgui_config.h`（第三方配置） |
+| 可维护性重构 | 第一批：State 拆为 `MatchSnapshot`/`SessionState`/`UiState`；`CommandActions` 门面；F1 装配独立文件；F3 协议页拆 4 个区块；`TrimAscii` 去重。第二批：登录拆到 `start_panel_login.cpp`（`start_panel.cpp` 947 行）、战术地图拆到 `commander_panel_map.cpp`；第三批：哨兵/飞镖/空中页签拆到 `commander_panel_tabs.cpp`、共享控件拆到 `commander_panel_controls.*`；第四批：指挥台按左/中/右栏拆为 `commander_panel_left/center/right.cpp`，布局与原语拆到 `commander_panel_layout.*`（`commander_panel.cpp` 1,719→285 行）。行为不变，门禁 6/6 |
 | 本地严格门禁 `--skip-build --with-app --xvfb --fail-on-skip` | 通过 5 / 执行 5；跳过项按失败计 |
 
 ## 2. 执行命令与证据

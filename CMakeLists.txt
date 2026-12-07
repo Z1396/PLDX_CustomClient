@@ -290,6 +290,13 @@ add_executable(RoboGo WIN32
     src/panel/bottom_panel.cpp
     src/panel/buff_panel.cpp
     src/panel/commander_panel.cpp
+    src/panel/commander_panel_center.cpp
+    src/panel/commander_panel_controls.cpp
+    src/panel/commander_panel_layout.cpp
+    src/panel/commander_panel_left.cpp
+    src/panel/commander_panel_map.cpp
+    src/panel/commander_panel_right.cpp
+    src/panel/commander_panel_tabs.cpp
     src/panel/crosshair.cpp
     src/panel/header_panel.cpp
     src/panel/log_panel.cpp
@@ -299,8 +306,11 @@ add_executable(RoboGo WIN32
     src/panel/protocol_panel.cpp
     src/panel/robot_status_panel.cpp
     src/panel/start_panel.cpp
+    src/panel/start_panel_assembly.cpp
+    src/panel/start_panel_login.cpp
     src/logging/logging.cpp
     src/io/mqtt_client.cpp
+    src/io/command_actions.cpp
     src/io/command_service.cpp
     src/io/serial_controller.cpp
     src/io/video_stream_receiver.cpp

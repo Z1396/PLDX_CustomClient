@@ -15,7 +15,22 @@
 | `src/io/reconnect_backoff.hpp` | 指数退避纯函数 |
 | `src/video/*` | 分片重组、HEVC/H264 解码、统计 |
 | `src/panel/protocol_panel.*` | F3 协议调试页（含时效/指令审计） |
+| `src/panel/start_panel_login.cpp` | 登录/队伍选择/MQTT 地址/自动登录 |
+| `src/panel/start_panel_assembly.cpp` | 重装赛前装配面板 + F1 装配浮层 |
+| `src/panel/commander_panel_map.cpp` | 指挥台战术地图（底图/雷达点/建筑/点击标记） |
+| `src/panel/commander_panel_tabs.cpp` | 指挥台哨兵/飞镖/空中页签 |
+| `src/panel/commander_panel_layout.*` | 指挥台三栏布局、共享绘制原语与建筑数据投影 |
+| `src/panel/commander_panel_left.cpp` | 指挥台左栏（我方阵容/建筑/资源/图传预览） |
+| `src/panel/commander_panel_center.cpp` | 指挥台中栏（KPI/事件流/关键机制） |
+| `src/panel/commander_panel_right.cpp` | 指挥台右栏（敌方阵容/建筑/指令/链路） |
+| `src/panel/commander_panel_controls.*` | 指挥台共享控件（按钮/徽标/页签主题/色板原语） |
+| `src/panel/commander_panel_internal.hpp` | 指挥台内部共享声明（地图/页签/栏区块/单位血量） |
+| `src/app/string_utils.hpp` | 通用字符串裁剪等纯工具 |
+| `src/state/match_snapshot.hpp` | 比赛快照：协议消息、机器人血量、时效表（`State` 的只读主体） |
+| `src/state/session_state.hpp` | 终端本地会话/操作意图（自瞄、小陀螺） |
+| `src/state/ui_state.hpp` | 纯界面状态（日志、Toast、序号） |
 | `src/state/timed_state.*` | 下行 topic 来源/更新时刻/时效判定 |
+| `src/io/command_actions.*` | UI 动作门面：面板不直接依赖 command_sender |
 | `src/io/command_service.*` | 指令预检/限频/幂等/回执/审计 |
 | `sdk/` | 独立消息 SDK、C ABI、Python 封装 |
 | `tools/` | mock、弱网代理、HEVC 发送、协议检查 |
