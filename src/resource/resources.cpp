@@ -7,8 +7,8 @@
 #pragma GCC diagnostic push  // 保存当前告警状态
 #pragma GCC diagnostic ignored "-Wunused-function"  // 屏蔽未使用函数告警
 #endif
-#include <pch.h>   // 引入预编译头：集中包含 STL、spdlog、imgui、stb 等公共依赖
-// [pch-split] 本模块显式依赖（原由全局 pch.h 隐式提供）
+#include <pch.hpp>   // 引入预编译头：集中包含 STL、spdlog、imgui、stb 等公共依赖
+// [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #define STBI_ONLY_PNG  // 仅编译 PNG 解码器，剔除其它格式以减小体积
 #include <stb_image.h>
 // [/pch-split]
@@ -17,7 +17,7 @@
 #elif defined(__GNUC__)  // GCC 分支：还原告警状态
 #pragma GCC diagnostic pop  // 恢复之前保存的告警设置
 #endif
-#include "resource/resources.h"   // 引入本模块头文件：DecodedImage 结构与加载函数声明
+#include "resource/resources.hpp"   // 引入本模块头文件：DecodedImage 结构与加载函数声明
 #include "embedded_map_png.h"      // 引入 CMake 生成的头文件：内嵌小地图 PNG 字节数组与其长度
 #include "embedded_map_terrain_png.h"  // 内嵌地形分层叠加层 PNG（带 alpha）
 

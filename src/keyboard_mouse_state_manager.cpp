@@ -6,15 +6,15 @@
 //   60Hz 屏就是 60Hz、144Hz 屏会跑到 76.9Hz（超过协议上限）、掉帧就直接掉控制频率。
 //   现在渲染循环只把按键状态与鼠标增量写进原子变量，由独立线程按固定周期取走并发送，
 //   上报频率与画面刷新率彻底解耦。
-// [pch-split] 本模块显式依赖（原由全局 pch.h 隐式提供）
+// [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include "imgui.h"
 #ifdef _WIN32
 #include <windows.h>
 #endif
 #include <messages.pb.h>
 // [/pch-split]
-#include "keyboard_mouse_state_manager.h"  // 本模块头文件：对外函数声明与依赖(ImGui/MQTT/Protobuf 消息类型)
-
+#include "keyboard_mouse_state_manager.hpp"  // 本模块头文件：对外函数声明与依赖(ImGui/MQTT/Protobuf 消息类型)
+#include "io/command_sender.hpp"             // 统一校验/发布出口，禁止绕过协议约束
 #ifdef _WIN32
 #include <timeapi.h>  // timeBeginPeriod / timeEndPeriod：把系统定时器精度提到 1ms
 #pragma comment(lib, "winmm.lib")  // 链接 winmm（时间精度 API 所在库，Windows SDK 自带）
@@ -37,6 +37,10 @@ constexpr uint32_t kButtonMid = 1u << 2;
 // 外接手柄的输入看门狗：超过该时长没有收到新帧，就认为手柄离线，
 // 把它注入的键盘位/鼠标键全部视为松开。防止拔线或固件死机时机器人一直收到"按住"。
 constexpr int64_t kControllerInputTimeoutNs = 500'000'000;  // 500ms
+
+// 控制链路看门狗：比赛模式下 300ms 没有任何一次成功的 KeyboardMouseControl 发布，
+// 就认为控制链路已失效（断链/发布失败/线程异常），立即释放按键并在界面告警。
+constexpr int64_t kControlWatchdogTimeoutNs = 300'000'000;  // 300ms
 
 /**
  * @brief 取当前单调时钟的纳秒计数（手柄看门狗用）。
@@ -67,13 +71,17 @@ struct KeyboardMouseState {
     // 最后一次收到手柄输入的时刻（steady_clock 纳秒）。用于看门狗：
     // 手柄拔线/死机时如果正按着键，不能让它一直保持"按下"。
     std::atomic<int64_t> controller_last_update_ns{0};
-
+    // 控制链路看门狗：最近一次 KeyboardMouseControl 成功发布的时刻，以及失效标志。
+    // 进入比赛模式时重新起算，避免把赛前的时间差算成超时。
+    std::atomic<int64_t> last_control_ok_ns{0};
+    std::atomic<bool> control_watchdog_expired{false};
     // 仅 UI 线程访问的状态(含地形叠加开关，地图界面共用)
     std::atomic<float> mouse_sensitivity{1.0f};
     bool marker_mode_enabled = false;
     bool commander_role_enabled = false;
     bool commander_console_active = false;
     bool marker_mode_include_sentry = true;
+    bool blind_mode_enabled = false;  // F5 盲操覆盖层（只影响呈现）
     std::function<void(bool enabled)> game_input_capture_handler;
 
     // 上报线程自身状态
@@ -103,6 +111,13 @@ void enter_game_mode() {  // 由界面"进入比赛"按钮触发
     if (!g_state.game_mode_enabled.exchange(true, std::memory_order_acq_rel)) {  // 仅在状态真正变化时打日志，避免重复刷屏
         SPDLOG_INFO("进入比赛模式");  // spdlog 宏：格式化输出 info 级别日志到默认 logger
     }
+    // 控制看门狗从进入比赛的那一刻重新起算：赛前的空闲时间不能算作“控制失效”。
+    g_state.last_control_ok_ns.store(NowSteadyNs(), std::memory_order_relaxed);
+    g_state.control_watchdog_expired.store(false, std::memory_order_relaxed);
+}
+
+bool is_control_watchdog_expired() {
+    return g_state.control_watchdog_expired.load(std::memory_order_acquire);
 }
 
 /**
@@ -178,6 +193,15 @@ bool is_terrain_overlay_enabled() {
 void toggle_terrain_overlay() {
     g_state.terrain_overlay_enabled = !g_state.terrain_overlay_enabled;  // 翻转
     SPDLOG_INFO("地图地形分层叠加已{}", g_state.terrain_overlay_enabled ? "开启" : "关闭");  // 留痕便于排查
+}
+
+bool is_blind_mode() {
+    return g_state.blind_mode_enabled;
+}
+
+void toggle_blind_mode() {
+    g_state.blind_mode_enabled = !g_state.blind_mode_enabled;
+    SPDLOG_INFO("盲操模式已{}", g_state.blind_mode_enabled ? "开启" : "关闭");
 }
 
 /**
@@ -294,15 +318,10 @@ static void PublishMapClick(RoboGo::io::MqttClient &mqtt_client, float map_x, fl
     map_click_cmd.set_map_x(map_x);  // 设置地图 X 坐标
     map_click_cmd.set_map_y(map_y);  // 设置地图 Y 坐标
 
-    std::string serialized;  // 准备接收序列化字节串
-    if (map_click_cmd.SerializeToString(&serialized)) {  // Protobuf 序列化：把消息编码为紧凑二进制写入字符串
-        SPDLOG_INFO("发送地图标记 map_x={} map_y={} include_sentry={}",  // 记录发送内容，便于复盘对账
-                    map_x,  // 占位符 1：地图 X 坐标
-                    map_y,  // 占位符 2：地图 Y 坐标
-                    include_sentry);  // 占位符 3：是否包含哨兵
-        mqtt_client.publish("MapClickCmd", serialized);  // 发布到 MapClickCmd 主题
-    } else {  // 序列化失败(通常表示必填字段缺失或内存不足)
-        SPDLOG_ERROR("地图标记序列化失败 map_x={} map_y={}", map_x, map_y);  // 记录失败坐标，便于复现
+    // 走统一指令服务：3s 限频、协议校验与审计都由 CommandService 负责。
+    if (!RoboGo::io::SendMapClickCommand(mqtt_client, map_click_cmd)) {
+        // 常见原因是 3s 限频或断链；F3 指令审计可见具体 Rejected 记录。
+        SPDLOG_DEBUG("地图标记未发布 map_x={} map_y={}", map_x, map_y);
     }
 }
 
@@ -331,6 +350,17 @@ void send_map_marker_now(RoboGo::io::MqttClient &mqtt_client, float map_x, float
 }
 
 /**
+ * @brief 失效安全：清零所有待发送的键盘/鼠标状态。
+ */
+void release_all_inputs() {
+    g_state.pending_mouse_x.store(0, std::memory_order_relaxed);
+    g_state.pending_mouse_y.store(0, std::memory_order_relaxed);
+    g_state.pending_mouse_z.store(0, std::memory_order_relaxed);
+    g_state.pending_keyboard_value.store(0, std::memory_order_relaxed);
+    g_state.pending_buttons.store(0, std::memory_order_relaxed);
+}
+
+/**
  * @brief 把采样到的键鼠状态打包成一条 KeyboardMouseControl 并发布（只有上报线程调用）。
  * @note 思路：一次性取走累计位移（exchange 归零），按键位掩码直接读；不在比赛模式时清空累计值，避免下次进入比赛模式时把这一段位移一次性甩给机器人。
  */
@@ -339,10 +369,25 @@ static void PublishKeyboardMouseOnce() {
         return;  // 直接返回
     }
 
-    if (!g_state.game_mode_enabled.load(std::memory_order_acquire)) {  // 非比赛模式
-        g_state.pending_mouse_x.store(0, std::memory_order_relaxed);  // 清空 X 位移，避免残留
-        g_state.pending_mouse_y.store(0, std::memory_order_relaxed);  // 清空 Y 位移
-        g_state.pending_mouse_z.store(0, std::memory_order_relaxed);  // 清空滚轮
+    const bool in_game_mode = g_state.game_mode_enabled.load(std::memory_order_acquire);
+
+    // 断链失效安全：不再发送，并清零按键状态；重连后不会把断链前的“按住”状态带回去。
+    if (g_state.publisher_client->get_connection_state() !=
+        RoboGo::io::MqttClient::ConnectionState::Connected) {
+        release_all_inputs();
+        // 比赛中的断链直接判定控制失效；赛前断链不告警。只在状态翻转时记一条，避免 71Hz 刷屏。
+        if (in_game_mode &&
+            !g_state.control_watchdog_expired.exchange(true, std::memory_order_acq_rel)) {
+            SPDLOG_ERROR("控制看门狗触发：MQTT 断链，已释放按键并停止上报");
+        } else if (!in_game_mode) {
+            g_state.control_watchdog_expired.store(false, std::memory_order_release);
+        }
+        return;
+    }
+
+    if (!in_game_mode) {  // 非比赛模式
+        release_all_inputs();  // 清空 X/Y/Z/滚轮/按键，避免残留
+        g_state.control_watchdog_expired.store(false, std::memory_order_release);  // 赛前不告警
         return;  // 不上报
     }
 
@@ -370,11 +415,27 @@ static void PublishKeyboardMouseOnce() {
     keyboard_mouse_control.set_mid_button_down((buttons & kButtonMid) != 0);  // 中键按下状态
     keyboard_mouse_control.set_keyboard_value(keyboard_value);  // 打包后的 32 位键盘值
 
-    std::string serialized;  // 准备接收序列化字节串
-    if (keyboard_mouse_control.SerializeToString(&serialized)) {  // 序列化为字节串
-        g_state.publisher_client->publish("KeyboardMouseControl", serialized);  // 发布到 KeyboardMouseControl 主题
-    } else {  // 序列化失败(必填字段缺失/内存不足)
-        SPDLOG_ERROR("键鼠控制序列化失败");  // 记录错误，但不影响后续周期
+    // 走统一发布出口：71Hz 高频路径不逐包打 INFO。
+    const bool published = RoboGo::io::PublishCommand(
+            *g_state.publisher_client, "KeyboardMouseControl", keyboard_mouse_control, false);
+    const int64_t now_ns = NowSteadyNs();
+    if (published) {
+        g_state.last_control_ok_ns.store(now_ns, std::memory_order_relaxed);
+        if (g_state.control_watchdog_expired.exchange(false, std::memory_order_acq_rel)) {
+            SPDLOG_INFO("控制链路已恢复：KeyboardMouseControl 重新发布成功");
+        }
+        return;
+    }
+
+    // 发布失败不逐包打日志：71Hz 下会瞬间刷屏。只记“首次进入失效”那一次，
+    // 300ms 窗口内的偶发失败由看门狗统一裁决。
+    const int64_t last_ok_ns = g_state.last_control_ok_ns.load(std::memory_order_relaxed);
+    const int64_t age_ns = last_ok_ns > 0 ? now_ns - last_ok_ns : kControlWatchdogTimeoutNs + 1;
+    if (age_ns > kControlWatchdogTimeoutNs) {
+        if (!g_state.control_watchdog_expired.exchange(true, std::memory_order_acq_rel)) {
+            SPDLOG_ERROR("控制看门狗触发：{} ms 内无成功上报，已释放按键", age_ns / 1'000'000);
+        }
+        release_all_inputs();  // 不再把可能“按住”的状态继续发给机器人
     }
 }
 
@@ -447,6 +508,16 @@ void update_keyboard_mouse_state(RoboGo::io::MqttClient &mqtt_client) {
     (void) mqtt_client;  // 发布已移到上报线程，本函数不再直接使用客户端（保留形参以稳定调用点）
     ImGuiIO &io = ImGui::GetIO();  // 获取 ImGui IO，用于读取鼠标/键盘输入
 
+    // 失效安全：窗口失焦时 GLFW/ImGui 可能收不到 key-up，必须主动清零，
+    // 否则重新聚焦后会继续把“按住”状态发给机器人。
+    if (io.AppFocusLost) {
+        release_all_inputs();
+        if (g_state.game_input_capture_handler) {
+            g_state.game_input_capture_handler(false); // 让平台释放鼠标捕获，便于用户切回窗口
+        }
+        return;
+    }
+
     // 指挥台是常驻界面：Esc 在指挥台内既不切比赛模式、也不退出（现场误触一下不该掉线），
     // 离开统一走顶栏的"退出登录"按钮。普通界面里 Esc 仍然照旧切换比赛模式。
     const bool esc_pressed = ImGui::IsKeyPressed(ImGuiKey_Escape, false);  // 本帧是否按下 Esc（只取一次，避免后续分支重复触发）
@@ -475,9 +546,7 @@ void update_keyboard_mouse_state(RoboGo::io::MqttClient &mqtt_client) {
     was_in_game_mode = in_game_mode;  // 更新边沿检测用的上一帧状态
 
     if (!in_game_mode) {  // 非比赛模式：清零累计位移并跳过采样
-        g_state.pending_mouse_x.store(0, std::memory_order_relaxed);  // 清空 X 位移，避免切回时带上历史残留
-        g_state.pending_mouse_y.store(0, std::memory_order_relaxed);  // 清空 Y 位移
-        g_state.pending_mouse_z.store(0, std::memory_order_relaxed);  // 清空滚轮位移
+        release_all_inputs();  // 键盘/按键/滚轮也一并清零，避免退出比赛模式后残留
         return;  // 非比赛模式直接返回，不做后续采样
     }
 

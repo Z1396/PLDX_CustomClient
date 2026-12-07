@@ -1,0 +1,3 @@
+协议一致性检查通过
+  [ok] proto=33 metadata=32 up=9 down=23 subscribe=23
+  [ok] 有意不订阅: 无

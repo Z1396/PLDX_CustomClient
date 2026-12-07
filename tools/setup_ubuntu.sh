@@ -62,7 +62,7 @@ PACKAGES=(
     libvulkan-dev vulkan-tools mesa-vulkan-drivers
     libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
     libxkbcommon-dev libwayland-dev wayland-protocols
-    zlib1g-dev
+    zlib1g-dev libx265-dev libnuma-dev nasm
 )
 
 if [[ "${CHECK_ONLY}" -eq 1 ]]; then

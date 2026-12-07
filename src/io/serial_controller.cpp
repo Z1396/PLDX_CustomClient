@@ -4,7 +4,7 @@
 // 协议也删除了 0x0302/0x0306/0x0309。手柄只能作为自定义终端自己的输入外设，
 // 所以这里读的不是「官方控制器链路」，而是一条完全私有的串口连线。
 //
-// [pch-split] 本模块显式依赖（原由全局 pch.h 隐式提供）
+// [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include <boost/asio.hpp>
 #include <array>
 #include <atomic>
@@ -13,10 +13,8 @@
 #include <string>
 #include <utility>
 // [/pch-split]
-#include "io/serial_controller.h"
-
-#include "logging/logging.h"  // SPDLOG_INFO/WARN/ERROR 日志宏
-
+#include "io/serial_controller.hpp"
+#include "logging/logging.hpp"  // SPDLOG_INFO/WARN/ERROR 日志宏
 namespace RoboGo::io {  // 进入网络 IO 命名空间
 
 namespace {
@@ -98,7 +96,7 @@ void SerialController::Stop() {
         return;
     }
     // 取消可能挂起的重连定时器。
-    // 注意：本项目在 pch.h 里定义了 BOOST_ASIO_NO_DEPRECATED，带 error_code 的 cancel 重载已被移除，
+    // 注意：本项目在 pch.hpp 里定义了 BOOST_ASIO_NO_DEPRECATED，带 error_code 的 cancel 重载已被移除，
     // 只能用无参版本；定时器取消不会失败，无需错误处理。
     reopen_timer_.cancel();
     ClosePort();               // 关闭端口：挂起的 async_read_some 会以 operation_aborted 返回

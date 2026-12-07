@@ -13,29 +13,27 @@
 // · panel_height 由内容行数算出（CollectStatusLines）后写入 g_last_panel_height，左下角本车卡
 // 通过 GetBottomPanelHeight() 读取、在下一帧让位。这是"按行数算"不是"按像素量"，行数一变高度就变；
 // · 状态行只在有内容时产生（CollectStatusLines 返回空即不占位），底部条自然收缩。
-// 依赖：ImGui（imgui_internal.h 提供 GetScale）、messages.pb.h、app/robot_registry.h、
-// app/team_util.h、ui/hud_primitives.h、ui/theme.h。
+// 依赖：ImGui（imgui_internal.h 提供 GetScale）、messages.pb.h、app/robot_registry.hpp、
+// app/team_util.hpp、ui/hud_primitives.hpp、ui/theme.hpp。
 // 注意：本文件不写 State；g_last_panel_height 是唯一的跨帧 UI 态，仅主线程访问。
 // 2027-11-06 按「主界面定稿」：把两组长条 + 构成行合成一条居中的双色带，
 // 控制度用大数字，总伤害 / 存活 / 图传清晰度压到一行；复活与装配状态仍在下方居中显示。
 // 数据来源与缓动策略不变，只改呈现。
-// [pch-split] 本模块显式依赖（原由全局 pch.h 隐式提供）
+// [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include "imgui.h"
 #include "imgui_internal.h"
 #include <messages.pb.h>
 // [/pch-split]
-#include "bottom_panel.h"
-
+#include "bottom_panel.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <numeric>
 #include <string>
 
-#include "app/robot_registry.h"
-#include "app/team_util.h"
-#include "ui/hud_primitives.h"
-#include "ui/theme.h"
-
+#include "app/robot_registry.hpp"
+#include "app/team_util.hpp"
+#include "ui/hud_primitives.hpp"
+#include "ui/theme.hpp"
 namespace {
 
 using RoboGo::ui::WithAlpha;

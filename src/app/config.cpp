@@ -4,14 +4,14 @@
 //   客户端默认连的是裁判系统（192.168.12.1:3333），但联调/复盘时会改成 127.0.0.1。
 //   原先地址只存在内存里，每次启动都要重新输入，现场输错一位就白折腾半天。这里把
 //   "上一次成功登录的地址"写进用户配置目录，下次启动直接预填。
-#include "config.h"  // 本模块头文件
-
+#include "config.hpp"  // 本模块头文件
 namespace RoboGo::app {  // 进入应用层命名空间
 
 namespace {  // 匿名命名空间：内部实现细节
 
-// 配置项键名（文件里是 "mqtt_server=host:port" 一行）
+// 配置项键名（文件里每行一个 "key=value"）
 constexpr std::string_view kMqttServerKey = "mqtt_server";
+constexpr std::string_view kRadarWireFormatKey = "radar_wire_format";
 
 /**
  * @brief 解析用户配置目录（不存在则按平台约定推导）。
@@ -60,10 +60,10 @@ std::filesystem::path ConfigFilePath() {
 }
 
 /**
- * @brief 读取配置里的 MQTT 服务端地址。
- * @note 思路：逐行扫描 key=value；忽略空行与 '#' 开头的注释；只认第一个 mqtt_server。
+ * @brief 读取指定键的值；文件不存在/没有该项/读取失败时返回空串。
+ * @note 逐行扫描 key=value；忽略空行与 '#' 开头的注释；只认第一个匹配键。
  */
-std::string LoadConfiguredMqttServer() {
+std::string ReadConfigValue(std::string_view key) {
     std::ifstream stream(ConfigFilePath());  // 打开配置文件（不存在时 is_open 为 false）
     if (!stream.is_open()) {  // 首次运行或文件被删
         return {};  // 返回空串，由调用方决定默认值
@@ -79,7 +79,7 @@ std::string LoadConfiguredMqttServer() {
         if (equals == std::string::npos) {  // 没有 '='，不是合法配置行
             continue;  // 跳过
         }
-        if (Trim(std::string_view(trimmed).substr(0, equals)) != kMqttServerKey) {  // 键名不匹配
+        if (Trim(std::string_view(trimmed).substr(0, equals)) != key) {  // 键名不匹配
             continue;  // 跳过其它配置项
         }
         return Trim(std::string_view(trimmed).substr(equals + 1));  // 返回值部分（可能是空串）
@@ -88,11 +88,13 @@ std::string LoadConfiguredMqttServer() {
 }
 
 /**
- * @brief 保存 MQTT 服务端地址。
+ * @brief 把 mqtt_server 与 radar_wire_format 两行一起原子写入配置文件（空值项不写）。
+ * @note 两行一起写是为了避免保存其中一项时把另一项清掉。
  */
-bool SaveConfiguredMqttServer(std::string_view host_port) {
-    const std::string value = Trim(host_port);  // 去掉用户输入可能带的空白
-    if (value.empty()) {  // 空值不写，避免把配置清成空
+bool WriteConfigValues(std::string_view mqtt_server, std::string_view radar_wire_format) {
+    const std::string mqtt_value = Trim(mqtt_server);  // 去掉用户输入可能带的空白
+    const std::string radar_value = Trim(radar_wire_format);
+    if (mqtt_value.empty() && radar_value.empty()) {  // 两项都空，没有可写内容
         return false;  // 视为失败
     }
 
@@ -112,7 +114,12 @@ bool SaveConfiguredMqttServer(std::string_view host_port) {
             return false;  // 保存失败
         }
         stream << "# RoboGo 配置（由客户端自动生成，可手工编辑）\n";  // 文件头说明
-        stream << kMqttServerKey << "=" << value << "\n";  // 唯一一项配置
+        if (!mqtt_value.empty()) {
+            stream << kMqttServerKey << "=" << mqtt_value << "\n";
+        }
+        if (!radar_value.empty()) {
+            stream << kRadarWireFormatKey << "=" << radar_value << "\n";
+        }
     }  // 作用域结束，文件自动关闭并刷盘
 
     std::filesystem::rename(temporary_path, path, error_code);  // 原子替换旧配置
@@ -125,8 +132,51 @@ bool SaveConfiguredMqttServer(std::string_view host_port) {
         SPDLOG_WARN("保存配置文件失败 path={} message={}", path.string(), error_code.message());  // 记录原因
         return false;  // 保存失败
     }
-    SPDLOG_INFO("MQTT 服务端地址已保存 path={} value={}", path.string(), value);  // 成功日志（现场排查很直观）
     return true;  // 保存成功
+}
+
+/**
+ * @brief 读取配置里的 MQTT 服务端地址。
+ */
+std::string LoadConfiguredMqttServer() {
+    return ReadConfigValue(kMqttServerKey);
+}
+
+/**
+ * @brief 读取配置里的雷达线上格式（"nested" / "flat"）；没有配置时返回空串。
+ */
+std::string LoadConfiguredRadarWireFormat() {
+    return ReadConfigValue(kRadarWireFormatKey);
+}
+
+/**
+ * @brief 保存 MQTT 服务端地址（保留已有的雷达格式配置）。
+ */
+bool SaveConfiguredMqttServer(std::string_view host_port) {
+    const std::string value = Trim(host_port);  // 去掉用户输入可能带的空白
+    if (value.empty()) {  // 空值不写，避免把配置清成空
+        return false;  // 视为失败
+    }
+    if (!WriteConfigValues(value, LoadConfiguredRadarWireFormat())) {
+        return false;
+    }
+    SPDLOG_INFO("MQTT 服务端地址已保存 path={} value={}", ConfigFilePath().string(), value);  // 成功日志（现场排查很直观）
+    return true;  // 保存成功
+}
+
+/**
+ * @brief 保存雷达线上格式（保留已有的 MQTT 服务端地址配置）。
+ */
+bool SaveConfiguredRadarWireFormat(std::string_view format) {
+    const std::string value = Trim(format);
+    if (value.empty()) {
+        return false;
+    }
+    if (!WriteConfigValues(LoadConfiguredMqttServer(), value)) {
+        return false;
+    }
+    SPDLOG_INFO("雷达线上格式已保存 path={} value={}", ConfigFilePath().string(), value);
+    return true;
 }
 
 }  // namespace RoboGo::app

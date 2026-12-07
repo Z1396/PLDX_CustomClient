@@ -1,0 +1,77 @@
+[broker] 监听 127.0.0.1:57797，等 RoboGo 连接……
+RoboGo 本地假数据源 / 模拟裁判系统（2027 协议全量）。
+
+用途
+    RoboGo 是 MQTT 客户端，需要连一个 broker。本工具自带**最小 MQTT 3.1.1 broker**，
+    并完整模拟裁判系统的两半：
+
+    1) 下行（Package 2，23 条消息全量）：按协议频率下发
+         50Hz CustomByteBlock / 10Hz RobotDynamicStatus / 5Hz GameStatus /
+         1Hz 其余定频消息 / 触发式 Event、PenaltyInfo、MapClickInfo、RadarInfoToClient、
+         RobotPathPlanInfo、SentryCtrlResult、Buff。
+    2) 上行（Package 1，9 类指令闭环）：解析客户端发来的 PUBLISH，按语义改变比赛状态，
+         并立刻回推对应下行消息与回执。例如
+         CommonCommand(兑换发弹量) -> 扣金币/加弹药 -> GlobalLogisticsStatus；
+         AssemblyCommand -> 推进装配流程 -> TechCoreMotionStateSync + Event15/16；
+         DartCommand(确认发射) -> 飞镖命中 Event9 + 对方机器人扣血；
+         SentryCtrlCommand -> 改哨兵姿态 + SentryCtrlResult 回执；
+         MapClickCmd -> 原样回推 MapClickInfo。
+
+    不需要任何第三方库：protobuf 编码/解码、MQTT broker 全部手写。
+
+用法
+    python tools/mock_rm_server.py                    # 默认 127.0.0.1:3333、3 号步兵
+    python tools/mock_rm_server.py --robot-id 1       # 以重装身份登录
+    python tools/mock_rm_server.py --port 3334        # 换端口（记得在客户端改地址）
+    python tools/mock_rm_server.py --no-custom-byte   # 关闭 50Hz 自定义数据流（调试视频时）
+    python tools/mock_rm_server.py --selftest         # 自检：握手/订阅/全量编码/指令闭环
+    python tools/mock_rm_server.py --replay logs/xxx/network_capture.bin
+                                                       # 回放抓包中的 MQTT 下行（不再跑模拟数据）
+
+    RoboGo 侧：服务器地址填 127.0.0.1:3333，选任意机器人登录即可连接。
+    界面上的按钮会真的改变这个"裁判系统"的状态（金币、装配、飞镖、哨兵…），
+    按 l 可查看收到过的上行指令，按 h 打印当前比赛状态。
+
+交互键（在运行本工具的终端里按，输入后回车）
+    b / n   己方 / 对方基地 -1000 血
+    d       飞镖命中事件            k  击杀事件        a  装配成功事件
+    e       轮换 Event 1~16        s  轮换阵地控制状态
+    p / r / o  黄牌 / 红牌 / 超热量判罚
+    c       己方控制度 +300        u  加一个攻击 Buff  g  加"补给区" Buff(type=6)
+    j       切换战亡待复活
+    v       触发全局特殊机制      w  激活能量机关    x  轮换哨兵姿态
+    z       切换飞镖闸门          m  下发地图标记
+    h       打印当前状态          l  打印上行指令日志
+    1~9     手动模拟一条上行指令（1键鼠 2自定义 3地图 4装配 5性能 6常用 7机关 8飞镖 9哨兵），
+             不需要启动客户端也能验证指令闭环
+    q       退出
+
+[broker] TCP 接入 127.0.0.1:44216（等待 CONNECT）
+[broker] 断开 clientID=<unknown> addr=127.0.0.1:44216
+[broker] TCP 接入 127.0.0.1:33268（等待 CONNECT）
+[broker] CONNECT clientID=3 -> CONNACK
+[broker] SUBSCRIBE clientID=3 topic=Buff QoS=1
+[broker] SUBSCRIBE clientID=3 topic=CustomByteBlock QoS=1
+[broker] SUBSCRIBE clientID=3 topic=DartSelectTargetStatusSync QoS=1
+[broker] SUBSCRIBE clientID=3 topic=Event QoS=1
+[broker] SUBSCRIBE clientID=3 topic=GameStatus QoS=1
+[broker] SUBSCRIBE clientID=3 topic=GlobalLogisticsStatus QoS=1
+[broker] SUBSCRIBE clientID=3 topic=GlobalSpecialMechanism QoS=1
+[broker] SUBSCRIBE clientID=3 topic=GlobalUnitStatus QoS=1
+[broker] SUBSCRIBE clientID=3 topic=MapClickInfo QoS=1
+[broker] SUBSCRIBE clientID=3 topic=PenaltyInfo QoS=1
+[broker] SUBSCRIBE clientID=3 topic=RadarInfoToClient QoS=1
+[broker] SUBSCRIBE clientID=3 topic=RobotDynamicStatus QoS=1
+[broker] SUBSCRIBE clientID=3 topic=RobotInjuryStat QoS=1
+[broker] SUBSCRIBE clientID=3 topic=RobotModuleStatus QoS=1
+[broker] SUBSCRIBE clientID=3 topic=RobotPathPlanInfo QoS=1
+[broker] SUBSCRIBE clientID=3 topic=RobotPerformanceSelectionSync QoS=1
+[broker] SUBSCRIBE clientID=3 topic=RobotPosition QoS=1
+[broker] SUBSCRIBE clientID=3 topic=RobotRespawnStatus QoS=1
+[broker] SUBSCRIBE clientID=3 topic=RobotStaticStatus QoS=1
+[broker] SUBSCRIBE clientID=3 topic=RuneStatusSync QoS=1
+[broker] SUBSCRIBE clientID=3 topic=SentryCtrlResult QoS=1
+[broker] SUBSCRIBE clientID=3 topic=SentryStatusSync QoS=1
+[broker] SUBSCRIBE clientID=3 topic=TechCoreMotionStateSync QoS=1
+[broker] SUBSCRIBE clientID=3 共 23 项 -> SUBACK(granted=[1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1])
+[broker] 断开 clientID=3 addr=127.0.0.1:33268

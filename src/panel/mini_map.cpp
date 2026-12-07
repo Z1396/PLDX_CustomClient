@@ -1,13 +1,12 @@
 // mini_map.cpp：战场小地图面板的实现。
-// [pch-split] 本模块显式依赖（原由全局 pch.h 隐式提供）
+// [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include "imgui.h"
 #include "imgui_internal.h"
 // [/pch-split]
-#include "mini_map.h"
-#include "keyboard_mouse_state_manager.h"   // 标记模式开关（is_marker_mode）与指挥台状态
-#include "app/team_util.h"                  // 共享阵营/雷达工具：WeAreRed / RadarRobotIds
-#include "ui/theme.h"                       // 2027 统一视觉令牌
-
+#include "mini_map.hpp"
+#include "keyboard_mouse_state_manager.hpp"   // 标记模式开关（is_marker_mode）与指挥台状态
+#include "app/team_util.hpp"                  // 共享阵营/雷达工具：WeAreRed / RadarRobotIds
+#include "ui/theme.hpp"                       // 2027 统一视觉令牌
 // 无名命名空间：小地图内部使用的坐标/尺寸常量、边框取色、UV 裁剪等辅助函数，不对外暴露。
 namespace {
 

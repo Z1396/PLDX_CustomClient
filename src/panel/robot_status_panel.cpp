@@ -11,26 +11,24 @@
 // · 兵种名统一查 robot_registry::kRobotTypes，避免面板各写一份中文名；
 // · 设备离线列表按 UTF-8 码点边界裁短（FitLine），防止长中文把卡片撑破；
 // · 自瞄 / 小陀螺状态由顶部胶囊常驻显示，本卡刻意不重复。
-// 依赖：ImGui（imgui_internal.h 提供 GetScale）、app/robot_registry.h、
-// ui/format_utils.h、ui/hud_primitives.h、ui/theme.h。
+// 依赖：ImGui（imgui_internal.h 提供 GetScale）、app/robot_registry.hpp、
+// ui/format_utils.hpp、ui/hud_primitives.hpp、ui/theme.hpp。
 // 注意：本文件不写 State、不发上行指令；卡片尺寸由主窗口的布局函数决定。
 // 2027-11-06 按「主界面定稿」：由堆叠的彩色文字+进度条，改为一张卡片
 // （身份 + 32px 大血量数字 + 血条 + 热量/弹量/缓冲能量三栏）。
 // 设备连接状态、42mm 装配权限保留在卡片底部两行；自瞄/小陀螺只在顶部胶囊显示，本卡不再重复。
-// [pch-split] 本模块显式依赖（原由全局 pch.h 隐式提供）
+// [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include "imgui.h"
 #include "imgui_internal.h"
 // [/pch-split]
-#include "robot_status_panel.h"
-
+#include "robot_status_panel.hpp"
 #include <cstdio>
 #include <string>
 
-#include "app/robot_registry.h"
-#include "ui/format_utils.h"
-#include "ui/hud_primitives.h"
-#include "ui/theme.h"
-
+#include "app/robot_registry.hpp"
+#include "ui/format_utils.hpp"
+#include "ui/hud_primitives.hpp"
+#include "ui/theme.hpp"
 namespace {
 
 using RoboGo::ui::WithAlpha;

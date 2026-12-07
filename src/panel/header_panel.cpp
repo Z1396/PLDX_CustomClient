@@ -15,9 +15,9 @@
 // · 敌方栏做整体镜像（队头靠右、建筑标签靠右、数值靠左），保证两侧视觉对称；
 // · 己方/对方建筑血量按 WeAreRed 换算到红/蓝槽位，前哨站字段本身是绝对红蓝，不参与交换；
 // · 浮层用 steady_clock 算本地剩余时间，不受系统时间调整影响，也不依赖服务器持续推送。
-// 依赖：ImGui（imgui_internal.h 提供 GetScale）、messages.pb.h、ui/theme.h、
-// ui/hud_primitives.h、ui/format_utils.h、app/match_display.h、app/robot_registry.h、
-// app/team_util.h。
+// 依赖：ImGui（imgui_internal.h 提供 GetScale）、messages.pb.h、ui/theme.hpp、
+// ui/hud_primitives.hpp、ui/format_utils.hpp、app/match_display.hpp、app/robot_registry.hpp、
+// app/team_util.hpp。
 // 注意：本文件不接收任何输入，所有按钮态都来自 State 里已解析好的字段。
 // 2027-11-06 按「主界面定稿」实装：
 // · 顶部由横跨全屏的 9 条细血条，改为居中状态胶囊 + 左右各 300px 的队伍条；
@@ -25,23 +25,23 @@
 // · 2 保留位、6 空中、8 飞镖、9 雷达在 2027 协议里没有血量，不再占位；
 // · 兵种名、弹药行、角标等重复/无用文字全部去掉。
 // 全部使用 ImDrawList 直接绘制（不接收交互），由主窗口在每帧开头调用。
-// [pch-split] 本模块显式依赖（原由全局 pch.h 隐式提供）
+// [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include "imgui.h"
 #include "imgui_internal.h"
 #include <messages.pb.h>
 // [/pch-split]
-#include "header_panel.h"
-
+#include "header_panel.hpp"
 #include <cstdio>
+#include <cstring>
 #include <string>
 
-#include "app/match_display.h"
-#include "app/robot_registry.h"
-#include "app/team_util.h"
-#include "ui/format_utils.h"
-#include "ui/hud_primitives.h"
-#include "ui/theme.h"
-
+#include "app/match_display.hpp"
+#include "app/robot_registry.hpp"
+#include "app/team_util.hpp"
+#include "keyboard_mouse_state_manager.hpp"  // 控制看门狗状态（比赛模式 + 300ms 无成功上报）
+#include "ui/format_utils.hpp"
+#include "ui/hud_primitives.hpp"
+#include "ui/theme.hpp"
 namespace {
 
 using RoboGo::ui::WithAlpha;
@@ -61,7 +61,7 @@ constexpr uint32_t kOutpostMaxHealth = 1000;
 constexpr uint32_t kBaseMaxHealth = 10000;
 
 /**
- * @brief 取主 HUD 统一色板（转发 hud_primitives.h 的 MakeColors）。
+ * @brief 取主 HUD 统一色板（转发 hud_primitives.hpp 的 MakeColors）。
  * @return Colors 值类型，供本文件所有 Draw* 共享，避免各处重复取色。
  */
 Colors MakeHudColors() {
@@ -593,5 +593,47 @@ void ShowEventToasts(const State &state) {
         ++slot;
     }
     ImGui::PopFont();
+    ImGui::End();
+}
+
+/**
+ * @brief 控制链路告警条：比赛模式下 300ms 没有成功上报键鼠控制时显示红色横幅。
+ * @note 位置放在状态胶囊下方（约 96px），不与判罚横幅（15% 高度）和事件浮层（15%+46px）抢位置。
+ *       只读看门狗标志，不接管输入；恢复成功后由上报线程清除标志，本横幅下一帧自动消失。
+ */
+void ShowControlHealthBanner() {
+    if (!is_in_game_mode() || !is_control_watchdog_expired()) {
+        return;
+    }
+    const ImGuiWindowFlags window_flags = ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDecoration
+                                          | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoMove
+                                          | ImGuiWindowFlags_NoBackground
+                                          | ImGuiWindowFlags_NoSavedSettings;
+    const ImVec2 viewport_size = ImGui::GetMainViewport()->Size;
+    const float scale = ImGui::GetScale();
+    const float max_banner_width = 560.0f * scale;
+    const float banner_width = viewport_size.x * 0.38f < max_banner_width
+                                       ? viewport_size.x * 0.38f
+                                       : max_banner_width;
+    const float banner_height = 32.0f * scale;
+    ImGui::SetNextWindowPos(ImVec2((viewport_size.x - banner_width) * 0.5f, 96.0f * scale),
+                            ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(banner_width, banner_height), ImGuiCond_Always);
+    if (!ImGui::Begin("ControlHealthBannerWindow", nullptr, window_flags)) {
+        ImGui::End();
+        return;
+    }
+
+    const ImVec2 window_pos = ImGui::GetWindowPos();
+    const ImVec2 window_size = ImGui::GetWindowSize();
+    ImDrawList *draw_list = ImGui::GetWindowDrawList();
+    const ImVec2 window_max(window_pos.x + window_size.x, window_pos.y + window_size.y);
+    const float rounding = 8.0f * scale;
+    draw_list->AddRectFilled(window_pos, window_max, IM_COL32(190, 35, 35, 235), rounding);
+    draw_list->AddRect(window_pos, window_max, IM_COL32(255, 255, 255, 110), rounding, 1.0f);
+    const char *text = "控制链路异常：300 ms 内无成功上报，按键已释放";
+    RoboGo::ui::AddTextCentered(draw_list, text, text + std::strlen(text), window_pos.x,
+                                window_pos.y, window_max.x, window_max.y,
+                                IM_COL32(255, 255, 255, 255));
     ImGui::End();
 }

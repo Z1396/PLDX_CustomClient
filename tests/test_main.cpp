@@ -11,8 +11,8 @@
 //    现场只表现为"舱门打不开"，是最典型的静默失败。
 // 设计要点：所有被测函数都不依赖 GUI、网络或硬件，纯函数可直接链接进测试可执行；
 // 断言失败不中断，跑完全部用例后统一汇报，便于一次看到所有回归。
-// 依赖：custom_control_payload.h、mqtt/event_formatter.h、app/number_parser.h、
-// app/robot_registry.h、app/team_util.h。
+// 依赖：custom_control_payload.hpp、mqtt/event_formatter.hpp、app/number_parser.hpp、
+// app/robot_registry.hpp、app/team_util.hpp。
 // 注意：新增纯逻辑回归时直接加 Test*() 并在 main() 里调用即可，不需要改 CMakeLists。
 // 轻量单元测试：不引入第三方框架，失败即打印并以非零码退出（供 CTest 判定）。
 // 覆盖范围刻意只挑「改错了不会报错、只会静默出错」的纯逻辑：
@@ -27,14 +27,19 @@
 #include <cstdint>
 #include <span>
 
-#include "app/number_parser.h"
-#include "app/robot_registry.h"
-#include "app/team_util.h"
-#include "custom_control_payload.h"
-#include "io/controller_input.h"
-#include "io/referee_frame.h"
-#include "mqtt/event_formatter.h"
-
+#include "app/number_parser.hpp"
+#include "app/robot_registry.hpp"
+#include "app/team_util.hpp"
+#include "custom_control_payload.hpp"
+#include "io/controller_input.hpp"
+#include "io/referee_frame.hpp"
+#include "mqtt/event_formatter.hpp"
+#include "mqtt/event_dedup.hpp"
+#include "io/reconnect_backoff.hpp"
+#include "protocol/message_metadata.hpp"
+#include "protocol/outgoing_validator.hpp"
+#include "io/command_sender.hpp"  // PublishCommand 的唯一出口门禁测试
+#include "protocol/radar_wire.hpp"
 namespace {
 
 // 全局计数：断言总数与失败数。单线程执行，无需原子量。
@@ -380,7 +385,7 @@ void TestRefereeFrame() {
  * @brief 用例 9：外接手柄的载荷解码与按键映射。
  * @note 契约：默认布局 0..1 横轴、2..3 纵轴、6..7 按键位图，均为小端；
  *       位 0/1 映射鼠标左右键、位 2 映射 Shift、位 8 映射 W。
- *       布局若与固件不一致，改 io/controller_input.h 的偏移表，本用例同步改。
+ *       布局若与固件不一致，改 io/controller_input.hpp 的偏移表，本用例同步改。
  */
 void TestControllerInput() {
     using namespace RoboGo::io::controller;
@@ -417,6 +422,325 @@ void TestControllerInput() {
     Check(AxisToVelocity(2000) == AxisToVelocity(1000), "axis: overshoot clamped");
 }
 
+void TestOutgoingValidator() {
+    using RoboGo::protocol::ValidateOutgoing;
+
+    CustomControl custom_control;
+    custom_control.mutable_data()->assign(60, '\0');
+    Check(ValidateOutgoing("CustomControl", custom_control).has_value(), "CustomControl 60B allowed");
+    custom_control.mutable_data()->push_back('\0');
+    Check(!ValidateOutgoing("CustomControl", custom_control).has_value(), "CustomControl 61B rejected");
+
+    CustomByteBlock byte_block;
+    byte_block.mutable_data()->assign(300, '\0');
+    Check(ValidateOutgoing("CustomByteBlock", byte_block).has_value(), "CustomByteBlock 300B allowed");
+    byte_block.mutable_data()->push_back('\0');
+    Check(!ValidateOutgoing("CustomByteBlock", byte_block).has_value(), "CustomByteBlock 301B rejected");
+
+    for (const char *topic : {"MapClickInfo", "MapClickCmd"}) {
+        if (std::string_view(topic) == "MapClickInfo") {
+            MapClickInfo message;
+            message.set_robot_id(std::string(7, '\0'));
+            Check(ValidateOutgoing(topic, message).has_value(), "MapClickInfo 7B allowed");
+            message.set_robot_id(std::string(6, '\0'));
+            Check(!ValidateOutgoing(topic, message).has_value(), "MapClickInfo 6B rejected");
+        } else {
+            MapClickCmd message;
+            message.set_robot_id(std::string(7, '\0'));
+            Check(ValidateOutgoing(topic, message).has_value(), "MapClickCmd 7B allowed");
+            message.set_robot_id(std::string(8, '\0'));
+            Check(!ValidateOutgoing(topic, message).has_value(), "MapClickCmd 8B rejected");
+        }
+    }
+
+    KeyboardMouseControl keyboard;
+    keyboard.set_keyboard_value(0xFFFF);
+    Check(ValidateOutgoing("KeyboardMouseControl", keyboard).has_value(), "keyboard bit15 allowed");
+    keyboard.set_keyboard_value(0x10000);
+    Check(!ValidateOutgoing("KeyboardMouseControl", keyboard).has_value(), "keyboard bit16 rejected");
+
+    GlobalUnitStatus unit;
+    Check(ValidateOutgoing("GlobalUnitStatus", unit).has_value(), "empty robot_health allowed");
+    for (int i = 0; i < 8; ++i) unit.add_robot_health(400);
+    Check(ValidateOutgoing("GlobalUnitStatus", unit).has_value(), "8 robot_health allowed");
+    unit.add_robot_health(400);
+    Check(!ValidateOutgoing("GlobalUnitStatus", unit).has_value(), "9 robot_health rejected");
+
+    RadarInfoToClient radar;
+    Check(ValidateOutgoing("RadarInfoToClient", radar).has_value(), "empty radar allowed");
+    for (int i = 0; i < 8; ++i) radar.add_robots_info();
+    Check(ValidateOutgoing("RadarInfoToClient", radar).has_value(), "8 radar targets allowed");
+    radar.add_robots_info();
+    Check(!ValidateOutgoing("RadarInfoToClient", radar).has_value(), "9 radar targets rejected");
+
+    GameStatus wrong_type;
+    Check(!ValidateOutgoing("DartCommand", wrong_type).has_value(), "topic/type mismatch rejected");
+}
+
+void TestReconnectBackoff() {
+    using RoboGo::io::ComputeReconnectDelay;
+    CheckEq(ComputeReconnectDelay(0).count(), 100, "backoff: failures=0 -> 100ms");
+    CheckEq(ComputeReconnectDelay(1).count(), 100, "backoff: 1 -> 100ms");
+    CheckEq(ComputeReconnectDelay(2).count(), 200, "backoff: 2 -> 200ms");
+    CheckEq(ComputeReconnectDelay(3).count(), 400, "backoff: 3 -> 400ms");
+    CheckEq(ComputeReconnectDelay(4).count(), 800, "backoff: 4 -> 800ms");
+    CheckEq(ComputeReconnectDelay(5).count(), 1600, "backoff: 5 -> 1600ms");
+    CheckEq(ComputeReconnectDelay(6).count(), 3200, "backoff: 6 -> 3200ms");
+    CheckEq(ComputeReconnectDelay(7).count(), 5000, "backoff: 7 capped at 5000ms");
+    CheckEq(ComputeReconnectDelay(1000).count(), 5000, "backoff: far future capped");
+}
+
+void TestEventDedup() {
+    using Clock = RoboGo::mqtt::EventDeduplicator::Clock;
+    RoboGo::mqtt::EventDeduplicator dedup;
+    const auto t0 = Clock::now();
+
+    Check(dedup.ShouldProcess("event-1", t0), "dedup: first event processed");
+    Check(!dedup.ShouldProcess("event-1", t0 + std::chrono::milliseconds(200)),
+          "dedup: same payload within window suppressed");
+    Check(dedup.ShouldProcess("event-2", t0 + std::chrono::milliseconds(300)),
+          "dedup: different payload processed");
+    Check(dedup.ShouldProcess("event-1", t0 + std::chrono::milliseconds(1200)),
+          "dedup: same payload after window processed again");
+    // 环形容量溢出后仍能正常工作，不会因旧条目堆积拒绝新事件。
+    for (int i = 0; i < 40; ++i) {
+        const std::string payload = "bulk-" + std::to_string(i);
+        Check(dedup.ShouldProcess(payload, t0 + std::chrono::seconds(5)), "dedup: bulk unique processed");
+    }
+    dedup.Reset();
+    Check(dedup.ShouldProcess("event-1", t0 + std::chrono::seconds(6)), "dedup: reset clears history");
+}
+
+/**
+ * @brief 用例：F05 雷达 nested/flat 双线上格式。
+ * @note 契约：同一组 8 目标分别走 nested protobuf 与 flat packed uint32，还原后逐字段一致；
+ *       flat 载荷字段号必须为 1，值个数必须是 3 的倍数且最多 8 目标，异常输入必须被拒绝。
+ * @note 默认配置为 nested；flat 只能显式启用。
+ */
+void TestRadarWireFormats() {
+    using namespace RoboGo::protocol;
+
+    RadarWireFormat parsed_format = RadarWireFormat::Nested;
+    Check(ParseRadarWireFormat("nested", parsed_format) && parsed_format == RadarWireFormat::Nested,
+          "radar format: parse nested");
+    Check(ParseRadarWireFormat("FLAT", parsed_format) && parsed_format == RadarWireFormat::Flat,
+          "radar format: parse flat case-insensitive");
+    Check(!ParseRadarWireFormat("bogus", parsed_format), "radar format: reject unknown text");
+
+    SetRadarWireFormat(RadarWireFormat::Nested);
+    Check(GetRadarWireFormat() == RadarWireFormat::Nested, "radar format: default nested");
+
+    RadarInfoToClient original;
+    for (int index = 0; index < 8; ++index) {
+        RadarSingleRobotInfo *robot = original.add_robots_info();
+        robot->set_target_pos_x(static_cast<std::uint32_t>(1000 + index * 37));
+        robot->set_target_pos_y(static_cast<std::uint32_t>(2000 + index * 53));
+        robot->set_is_high_light(static_cast<std::uint32_t>(index % 3));
+    }
+
+    const auto same_targets = [](const RadarInfoToClient &lhs, const RadarInfoToClient &rhs) {
+        if (lhs.robots_info_size() != rhs.robots_info_size()) return false;
+        for (int index = 0; index < lhs.robots_info_size(); ++index) {
+            const RadarSingleRobotInfo &left = lhs.robots_info(index);
+            const RadarSingleRobotInfo &right = rhs.robots_info(index);
+            if (left.target_pos_x() != right.target_pos_x() ||
+                left.target_pos_y() != right.target_pos_y() ||
+                left.is_high_light() != right.is_high_light()) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    std::string nested_payload;
+    Check(original.SerializeToString(&nested_payload), "radar nested: serialize");
+    RadarInfoToClient nested_decoded;
+    Check(nested_decoded.ParseFromString(nested_payload), "radar nested: parse");
+    Check(same_targets(original, nested_decoded), "radar nested: round trip identical");
+
+    const auto flat_payload = EncodeFlatRadarPayload(original);
+    Check(flat_payload.has_value(), "radar flat: encode succeeds");
+    Check(flat_payload.has_value() && !flat_payload->empty() &&
+              static_cast<std::uint8_t>((*flat_payload)[0]) == 0x0Au,
+          "radar flat: field 1 packed tag");
+
+    RadarInfoToClient flat_decoded;
+    const auto flat_decode_result = DecodeFlatRadarPayload(
+        flat_payload.has_value() ? *flat_payload : std::string{}, flat_decoded);
+    Check(flat_decode_result.has_value(), "radar flat: decode succeeds");
+    Check(same_targets(original, flat_decoded), "radar flat: round trip identical to nested");
+
+    // 非 packed varint 兼容路径：字段 1 wire type 0，逐值重复 24 次。
+    std::string unpacked;
+    for (std::uint32_t value = 1; value <= 24; ++value) {
+        unpacked.push_back(0x08);  // field 1, wire type 0
+        unpacked.push_back(static_cast<char>(value));
+    }
+    RadarInfoToClient unpacked_decoded;
+    Check(DecodeFlatRadarPayload(unpacked, unpacked_decoded).has_value(),
+          "radar flat: unpacked varint accepted");
+    CheckEq(unpacked_decoded.robots_info_size(), 8, "radar flat: unpacked yields 8 targets");
+
+    // 22 个值：不是 3 的倍数，必须拒绝。
+    std::string twenty_two_values;
+    for (int index = 0; index < 22; ++index) {
+        twenty_two_values.push_back(static_cast<char>(index + 1));
+    }
+    std::string bad_multiple;
+    bad_multiple.push_back(0x0A);
+    bad_multiple.push_back(static_cast<char>(twenty_two_values.size()));
+    bad_multiple.append(twenty_two_values);
+    RadarInfoToClient scratch;
+    Check(!DecodeFlatRadarPayload(bad_multiple, scratch).has_value(),
+          "radar flat: value count not multiple of 3 rejected");
+
+    // 27 个值：超过 8 目标上限，必须拒绝。
+    std::string twenty_seven_values;
+    for (int index = 0; index < 27; ++index) {
+        twenty_seven_values.push_back(static_cast<char>(index + 1));
+    }
+    std::string too_many;
+    too_many.push_back(0x0A);
+    too_many.push_back(static_cast<char>(twenty_seven_values.size()));
+    too_many.append(twenty_seven_values);
+    Check(!DecodeFlatRadarPayload(too_many, scratch).has_value(),
+          "radar flat: more than 8 targets rejected");
+
+    // 字段号 2：必须拒绝。
+    std::string wrong_field;
+    wrong_field.push_back(0x12);  // field 2, wire type 2
+    wrong_field.push_back(0x00);
+    Check(!DecodeFlatRadarPayload(wrong_field, scratch).has_value(),
+          "radar flat: field number other than 1 rejected");
+
+    // wire type 5（fixed32）：不支持。
+    std::string wrong_wire;
+    wrong_wire.push_back(0x0D);  // field 1, wire type 5
+    Check(!DecodeFlatRadarPayload(wrong_wire, scratch).has_value(),
+          "radar flat: unsupported wire type rejected");
+
+    // packed 内截断 varint。
+    std::string truncated;
+    truncated.push_back(0x0A);
+    truncated.push_back(0x01);
+    truncated.push_back(static_cast<char>(0x80));
+    Check(!DecodeFlatRadarPayload(truncated, scratch).has_value(),
+          "radar flat: truncated varint rejected");
+
+    // packed 声明长度越界。
+    std::string overrun;
+    overrun.push_back(0x0A);
+    overrun.push_back(0x05);
+    overrun.push_back(0x01);
+    Check(!DecodeFlatRadarPayload(overrun, scratch).has_value(),
+          "radar flat: packed length overrun rejected");
+
+    // 编码端：9 个目标必须拒绝。
+    RadarInfoToClient nine_targets = original;
+    nine_targets.add_robots_info();
+    Check(!EncodeFlatRadarPayload(nine_targets).has_value(),
+          "radar flat: encode more than 8 targets rejected");
+}
+
+/**
+ * @brief 用例：F07/F08/F14 32 条消息元数据契约。
+ * @note 契约：9 上行 + 23 下行；23 个下行 topic 全部订阅并可找到元数据。
+ */
+void TestMessageMetadata() {
+    using namespace RoboGo::protocol;
+
+    const auto metadata = AllMessageMetadata();
+    CheckEq(static_cast<long long>(metadata.size()), 32, "metadata: total 32 messages");
+
+    int upstream = 0;
+    int downstream = 0;
+    int send_entries = 0;
+    int subscribed = 0;
+    for (const MessageMetadata &entry : metadata) {
+        Check(!entry.topic.empty(), "metadata: topic non-empty");
+        Check(!entry.field_summary.empty(), "metadata: field summary non-empty");
+        Check(FindMessageMetadata(entry.topic) == &entry, "metadata: lookup returns same entry");
+        if (entry.direction == MessageDirection::Upstream) {
+            ++upstream;
+            if (entry.client_usage == ClientUsage::SendEntry) ++send_entries;
+        } else {
+            ++downstream;
+            if (entry.client_usage == ClientUsage::DownlinkReceive) ++subscribed;
+        }
+    }
+    CheckEq(upstream, 9, "metadata: 9 upstream");
+    CheckEq(downstream, 23, "metadata: 23 downstream");
+    CheckEq(send_entries, 9, "metadata: all upstream have send entry");
+    CheckEq(subscribed, 23, "metadata: 23 subscribed downstream");
+    Check(FindMessageMetadata("NoSuchTopic") == nullptr, "metadata: unknown topic returns null");
+
+    const MessageMetadata *byte_block = FindMessageMetadata("CustomByteBlock");
+    Check(byte_block != nullptr, "metadata: CustomByteBlock present");
+    Check(byte_block != nullptr && byte_block->client_usage == ClientUsage::DownlinkReceive,
+          "metadata: CustomByteBlock subscribed");
+
+    // 与 mqtt/mqtt_router.cpp 订阅表一致的 23 个 topic：每个都必须有元数据。
+    constexpr std::array<std::string_view, 23> kSubscribedTopics{{
+            "Buff", "CustomByteBlock", "DartSelectTargetStatusSync", "Event", "GameStatus",
+            "GlobalLogisticsStatus", "GlobalSpecialMechanism", "GlobalUnitStatus",
+            "MapClickInfo", "PenaltyInfo", "RadarInfoToClient", "RobotDynamicStatus",
+            "RobotInjuryStat", "RobotModuleStatus", "RobotPathPlanInfo",
+            "RobotPerformanceSelectionSync", "RobotPosition", "RobotRespawnStatus",
+            "RobotStaticStatus", "RuneStatusSync", "SentryCtrlResult",
+            "SentryStatusSync", "TechCoreMotionStateSync",
+    }};
+    for (const std::string_view topic : kSubscribedTopics) {
+        const MessageMetadata *entry = FindMessageMetadata(topic);
+        Check(entry != nullptr && entry->direction == MessageDirection::Downstream &&
+                  entry->client_usage == ClientUsage::DownlinkReceive,
+              "metadata: every subscribed topic has downstream metadata");
+    }
+}
+
+// 伪客户端：只统计 publish 调用次数，证明校验失败时不会进入发布路径。
+struct CountingMqttClient {
+    int publish_calls = 0;
+    std::string last_topic;
+    std::size_t last_bytes = 0;
+    void publish(const std::string &topic, const std::string &payload) {
+        ++publish_calls;
+        last_topic = topic;
+        last_bytes = payload.size();
+    }
+};
+
+void TestPublishCommandGate() {
+    CountingMqttClient client;
+
+    MapClickCmd invalid;
+    invalid.set_robot_id(std::string(8, '\0'));
+    Check(!RoboGo::io::PublishCommand(client, "MapClickCmd", invalid),
+          "gate: invalid command rejected");
+    CheckEq(client.publish_calls, 0, "gate: invalid command never reaches publish");
+
+    MapClickCmd valid;
+    valid.set_robot_id(std::string(7, '\0'));
+    valid.set_map_x(1.0f);
+    valid.set_map_y(2.0f);
+    Check(RoboGo::io::PublishCommand(client, "MapClickCmd", valid),
+          "gate: valid command accepted");
+    CheckEq(client.publish_calls, 1, "gate: valid command published once");
+    CheckStr(client.last_topic, "MapClickCmd", "gate: topic preserved");
+    Check(client.last_bytes > 0, "gate: payload serialized");
+
+    // topic/类型不一致同样不应发布。
+    GameStatus wrong;
+    Check(!RoboGo::io::PublishCommand(client, "DartCommand", wrong),
+          "gate: type mismatch rejected");
+    CheckEq(client.publish_calls, 1, "gate: mismatch does not publish");
+
+    // ValidateAndSerialize：失败给错误，成功给非空负载。
+    const auto bad = RoboGo::protocol::ValidateAndSerialize("MapClickCmd", invalid);
+    Check(!bad.has_value(), "gate: ValidateAndSerialize rejects invalid");
+    const auto good = RoboGo::protocol::ValidateAndSerialize("MapClickCmd", valid);
+    Check(good.has_value() && !good->empty(), "gate: ValidateAndSerialize returns payload");
+}
+
 }  // namespace
 
 /**
@@ -433,6 +757,12 @@ int main() {
     TestIntegerParsing();
     TestRefereeFrame();
     TestControllerInput();
+    TestOutgoingValidator();
+    TestReconnectBackoff();
+    TestEventDedup();
+    TestPublishCommandGate();
+    TestRadarWireFormats();
+    TestMessageMetadata();
 
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;

@@ -15,9 +15,9 @@
 // base_health / enemy_base_* 是「己方 / 对方」相对语义，必须按阵营交换；
 // outpost_r_* / outpost_b_* 是绝对红/蓝前哨，不能交换。
 // · 战术地图沿用项目原设计（场地 280×150 dm 坐标），本文件只把纹理、雷达点与建筑标记画上去。
-// 依赖：ImGui（imgui_internal.h 提供 GetScale）、messages.pb.h、ui/theme.h、
-// ui/hud_primitives.h、ui/format_utils.h、app/robot_registry.h、app/team_util.h、
-// app/match_display.h、io/command_sender.h、keyboard_mouse_state_manager.h。
+// 依赖：ImGui（imgui_internal.h 提供 GetScale）、messages.pb.h、ui/theme.hpp、
+// ui/hud_primitives.hpp、ui/format_utils.hpp、app/robot_registry.hpp、app/team_util.hpp、
+// app/match_display.hpp、io/command_sender.hpp、keyboard_mouse_state_manager.hpp。
 // 注意：本文件只读 State；需要改变比赛状态时必须回到 MQTT handler 或主线程，不要在这里写回。
 // 2027-11-06 按「综合指挥台视觉设计稿 v1」实装：沿用主 HUD 定稿的视觉令牌
 // （深色中性底 / 14px 圆角 / 低对比描边 / 等宽数字 / 6 级字阶），
@@ -29,23 +29,21 @@
 // · 指令区：高饱和实心按钮 → 分层级幽灵按钮；
 // · 战术地图：绘制与交互完全沿用项目原设计，未改动。
 // 所有字段都取裁判系统真实数据；指令下发、页签与地图打点回调全部保留。
-// [pch-split] 本模块显式依赖（原由全局 pch.h 隐式提供）
+// [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include "imgui.h"
 #include "imgui_internal.h"
 #include <messages.pb.h>
 // [/pch-split]
-#include "commander_panel.h"
-
-#include "keyboard_mouse_state_manager.h"   // 指挥台退出、地图打点、指挥手角色查询
-#include "logging/logging.h"                // SPDLOG_INFO/WARN 日志宏
-#include "io/command_sender.h"              // 指令下发统一出口
-#include "ui/theme.h"
-#include "ui/hud_primitives.h"               // 与主 HUD 共用的色板与文字绘制
-#include "ui/format_utils.h"                 // 比例 / mm:ss / 居中文本
-#include "app/robot_registry.h"              // 集中机器人 ID / 槽位枚举常量
-#include "app/match_display.h"               // 阶段码 -> 中文（唯一来源）
-#include "app/team_util.h"                   // 共享阵营/雷达工具：WeAreRed / RadarRobotIds
-
+#include "commander_panel.hpp"
+#include "keyboard_mouse_state_manager.hpp"   // 指挥台退出、地图打点、指挥手角色查询
+#include "logging/logging.hpp"                // SPDLOG_INFO/WARN 日志宏
+#include "io/command_sender.hpp"              // 指令下发统一出口
+#include "ui/theme.hpp"
+#include "ui/hud_primitives.hpp"               // 与主 HUD 共用的色板与文字绘制
+#include "ui/format_utils.hpp"                 // 比例 / mm:ss / 居中文本
+#include "app/robot_registry.hpp"              // 集中机器人 ID / 槽位枚举常量
+#include "app/match_display.hpp"               // 阶段码 -> 中文（唯一来源）
+#include "app/team_util.hpp"                   // 共享阵营/雷达工具：WeAreRed / RadarRobotIds
 #include <cstdio>
 #include <functional>
 #include <string>
@@ -93,7 +91,7 @@ int g_active_tab = 0;   // 当前模式 0 哨兵 / 1 飞镖 / 2 空中；前移�
 
 /**
  * @brief 取本文件使用的统一色板。
- * @note 思路：直接复用 hud_primitives.h 的 MakeColors()，保证指挥台与主 HUD 配色同源。
+ * @note 思路：直接复用 hud_primitives.hpp 的 MakeColors()，保证指挥台与主 HUD 配色同源。
  * @return Colors 值类型（12 个 ImU32 色值，按值返回无所有权问题）。
  */
 Colors MakeColors() {
@@ -947,7 +945,16 @@ void DrawEvents(const State &state, ImDrawList *dl, ImVec2 p, float width, float
  * @brief 画「关键机制」卡（能量机关 / 堡垒 / 飞镖闸门 / 前哨 / 哨兵 / 护甲 …）。
  * @note 思路：每个字段先判 optional 再取，缺数据统一显示「等待数据」；底部说明只在剩余高度足够时才画，避免小窗口压住最后一行状态。
  */
-void DrawMechanisms(const State &state, ImDrawList *dl, ImVec2 p, float width, float height,
+struct RuneActivateUiState {
+    bool confirming = false;
+    bool has_result = false;
+    RoboGo::io::RuneActivateSendResult last_result = RoboGo::io::RuneActivateSendResult::Queued;
+};
+RoboGo::io::RuneActivateRateLimiter g_rune_activate_limiter;
+RuneActivateUiState g_rune_activate_ui;
+
+void DrawMechanisms(const State &state, RoboGo::io::MqttClient &mqtt_client,
+                    ImDrawList *dl, ImVec2 p, float width, float height,
                     const Colors &c, float s) {
     const ImVec2 q(p.x + width, p.y + height);
     Card(dl, p, q, c, kCardRadius * s, c.surface);
@@ -1011,18 +1018,81 @@ void DrawMechanisms(const State &state, ImDrawList *dl, ImVec2 p, float width, f
     const float inner_w = width - 28.0f * s;
     const float col_gap = 12.0f * s;
     const float col_w = two_columns ? (inner_w - col_gap) * 0.5f : inner_w;
-    const float top = p.y + 34.0f * s;
+    const float top = p.y + 46.0f * s;
+    const float note_y = top + static_cast<float>(rows) * row_h + 6.0f * s;
+    const bool show_note = note_y + 30.0f * s <= q.y - 6.0f * s;
+    const float list_bottom = q.y - (show_note ? 30.0f : 6.0f) * s;
     for (int i = 0; i < 8; ++i) {
         const int col = two_columns ? i / rows : 0;
         const int row = two_columns ? i % rows : i;
         const float x = p.x + 14.0f * s + static_cast<float>(col) * (col_w + col_gap);
         const float y = top + static_cast<float>(row) * row_h;
-        if (y + row_h > q.y - 30.0f * s) continue;  // 单项越界只跳过自己，不阻断另一列
+        if (y + row_h > list_bottom) continue;  // 单项越界只跳过自己，不阻断另一列
         KvRow(dl, ImVec2(x, y), col_w, c, labels[i], values[i], s);
     }
-    // 说明只在剩余高度够时画，避免小窗口里压住最后一行状态。
-    const float note_y = top + static_cast<float>(rows) * row_h + 6.0f * s;
-    if (note_y + 30.0f * s <= q.y - 6.0f * s) {
+
+    // 能量机关受控入口固定在「关键机制」标题右侧：首次点击只展开二次确认，
+    // 再次点击「确认发送」才下发；不自动循环，也不绑定 Esc 或其他键位。
+    const auto now = RoboGo::io::RuneActivateRateLimiter::Clock::now();
+    const bool connected = RoboGo::io::IsRuneActivateLinkReady(
+            mqtt_client.get_connection_state());
+    const auto remaining = g_rune_activate_limiter.Remaining(now);
+    const bool rate_limited = remaining.count() > 0;
+    const float action_h = 22.0f * s;
+    const float action_gap = 5.0f * s;
+    const float cancel_w = 42.0f * s;
+    const float confirm_w = 72.0f * s;
+    const float activate_w = 104.0f * s;
+    float action_x = q.x - 14.0f * s - activate_w;
+    if (g_rune_activate_ui.confirming) {
+        action_x = q.x - 14.0f * s - cancel_w - action_gap - confirm_w;
+    }
+    if (DeckButton(g_rune_activate_ui.confirming ? "取消" : "激活能量机关",
+                   ImVec2(action_x, p.y + 7.0f * s),
+                   ImVec2(g_rune_activate_ui.confirming ? cancel_w : activate_w, action_h),
+                   ButtonKind::Ghost, true,
+                   g_rune_activate_ui.confirming ? "取消本次激活，不发送指令。"
+                                                 : "需二次确认；每次确认只发送一次 activate=1。")) {
+        g_rune_activate_ui.confirming = !g_rune_activate_ui.confirming;
+    }
+    if (g_rune_activate_ui.confirming) {
+        if (DeckButton("确认发送", ImVec2(action_x + cancel_w + action_gap, p.y + 7.0f * s),
+                       ImVec2(confirm_w, action_h), ButtonKind::Danger,
+                       connected && !rate_limited,
+                       !connected ? "MQTT 未连接或订阅未就绪，不会发送。"
+                                  : rate_limited ? "10Hz 限频中，请稍候。"
+                                                 : "仅发送一次 activate=1，不会自动循环。")) {
+            const auto result = RoboGo::io::SendRuneActivateCommand(
+                    mqtt_client, g_rune_activate_limiter, now);
+            g_rune_activate_ui.has_result = true;
+            g_rune_activate_ui.last_result = result;
+            if (result != RoboGo::io::RuneActivateSendResult::RateLimited) {
+                g_rune_activate_ui.confirming = false;
+            }
+        }
+    }
+
+    char rune_feedback[128];
+    const char *link_text = connected ? "已连接" : "未连接";
+    if (!connected) {
+        std::snprintf(rune_feedback, sizeof(rune_feedback), "MQTT %s · 未发送", link_text);
+    } else if (rate_limited) {
+        std::snprintf(rune_feedback, sizeof(rune_feedback), "限频中 · %lldms 后可再次发送",
+                       static_cast<long long>(remaining.count()));
+    } else if (g_rune_activate_ui.has_result) {
+        using Result = RoboGo::io::RuneActivateSendResult;
+        const char *result_text = "已提交，等待状态回执";
+        if (g_rune_activate_ui.last_result == Result::NotConnected) result_text = "未连接，未发送";
+        else if (g_rune_activate_ui.last_result == Result::RateLimited) result_text = "限频中，本次未发送";
+        else if (g_rune_activate_ui.last_result == Result::PublishFailed) result_text = "校验/序列化失败，未发送";
+        std::snprintf(rune_feedback, sizeof(rune_feedback), "MQTT %s · %s", link_text, result_text);
+    } else {
+        std::snprintf(rune_feedback, sizeof(rune_feedback), "MQTT %s · 就绪（10Hz 上限）", link_text);
+    }
+    AddText(dl, ImVec2(p.x + 14.0f * s, p.y + 28.0f * s),
+            connected ? (rate_limited ? c.amber : c.dim) : c.red, rune_feedback, 9.5f);
+
+    if (show_note) {
         AddText(dl, ImVec2(p.x + 14.0f * s, note_y), c.dim,
                 "指挥手下发哨兵指令会覆盖自动决策；", 10.5f);
         AddText(dl, ImVec2(p.x + 14.0f * s, note_y + 15.0f * s), c.dim,
@@ -1646,7 +1716,7 @@ void ShowCommanderPanel(const State &state,
     const float ev_w = std::max(layout.mid_w - mech_w - gap, 160.0f * s);
     DrawEvents(state, dl, ImVec2(mid.x + 4.0f * s, lower_y + 4.0f * s), ev_w - 8.0f * s,
                lower_h - 8.0f * s, colors, s);
-    DrawMechanisms(state, dl, ImVec2(mid.x + ev_w + 12.0f * s, lower_y),
+    DrawMechanisms(state, mqtt_client, dl, ImVec2(mid.x + ev_w + 12.0f * s, lower_y),
                    mech_w, lower_h, colors, s);
 
     ImGui::End();

@@ -1,19 +1,18 @@
-// [pch-split] 本模块显式依赖（原由全局 pch.h 隐式提供）
+// [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include "imgui.h"
 #include "imgui_stdlib.h"
 #include "imgui_internal.h"
 #include <messages.pb.h>
 // [/pch-split]
-#include "start_panel.h"
-#include "app/config.h"   // 应用级配置：登录成功后把 MQTT 地址持久化，下次启动免手输
-#include "app/number_parser.h"   // 无异常整数解析（from_chars + std::expected）
-#include "keyboard_mouse_state_manager.h"   // 标记模式开关（is_marker_mode/enter_marker_mode 等）的声明
-#include "logging/logging.h"   // spdlog 日志宏（SPDLOG_INFO/DEBUG/WARN/ERROR）
-#include "io/command_sender.h"   // 指令下发统一出口（发布模板 + 各指令构造器）
-#include "panel_layout.h"   // 面板布局与样式工具（ScopedStyle、ShowPanelRow、ButtonStyle 等）
-#include "ui/theme.h"        // 2027 统一视觉令牌
-#include "app/robot_registry.h"  // 集中机器人 ID / 槽位枚举常量（kLoginRobotIds 等）
-
+#include "start_panel.hpp"
+#include "app/config.hpp"   // 应用级配置：登录成功后把 MQTT 地址持久化，下次启动免手输
+#include "app/number_parser.hpp"   // 无异常整数解析（from_chars + std::expected）
+#include "keyboard_mouse_state_manager.hpp"   // 标记模式开关（is_marker_mode/enter_marker_mode 等）的声明
+#include "logging/logging.hpp"   // spdlog 日志宏（SPDLOG_INFO/DEBUG/WARN/ERROR）
+#include "io/command_sender.hpp"   // 指令下发统一出口（发布模板 + 各指令构造器）
+#include "panel_layout.hpp"   // 面板布局与样式工具（ScopedStyle、ShowPanelRow、ButtonStyle 等）
+#include "ui/theme.hpp"        // 2027 统一视觉令牌
+#include "app/robot_registry.hpp"  // 集中机器人 ID / 槽位枚举常量（kLoginRobotIds 等）
 namespace {   // 匿名命名空间：以下常量与辅助函数仅本翻译单元可见
 
 // 开局面板内部实现：包含样式常量、各子面板绘制与赛前指令发送逻辑。
@@ -37,7 +36,7 @@ using RoboGo::panel::ShowPanelRow;                       // 一行多面板横�
 // 服务器按 clientID 决定上行落到哪台设备，只有 6 才指向空中系统；而飞镖、哨兵的指令消息体里
 // 没有目标机器人字段（DartCommand.target_id 是"打哪个目标"，不是"发给谁"），服务器按消息类型
 // 路由，登 6 照样能发。于是"6"这一个身份就能同时指挥
-// 机库 + 飞镖 + 哨兵，指挥手不再需要中途切 ID。详见 app/robot_registry.h 的说明。
+// 机库 + 飞镖 + 哨兵，指挥手不再需要中途切 ID。详见 app/robot_registry.hpp 的说明。
 // 哨兵的整套操作（姿态/强化/补弹/回血/复活）已经并入指挥台，因此不再单独占一个登录身份。
 constexpr std::array<const char *, 4> kLoginRobotNames = {
         RoboGo::app::robot_registry::kRobotTypes[0].standalone,  // 重装
@@ -55,7 +54,7 @@ constexpr float kMouseSensitivityTopGap = 8.0f;     // 鼠标灵敏度行顶部�
 constexpr float kLoginPanelBottomPadding = 12.0f;   // 登录面板底部内边距
 constexpr std::string_view kDefaultMqttPort = "3333"; // 地址未显式填写端口时使用的默认 MQTT 端口
 
-using RoboGo::app::robot_registry::kLoginRobotIds;  // 集中定义的机器人 ID 表（见 app/robot_registry.h）
+using RoboGo::app::robot_registry::kLoginRobotIds;  // 集中定义的机器人 ID 表（见 app/robot_registry.hpp）
 
 // 飞镖可打击目标名（与 target_id 1~5 一一对应）。
 constexpr std::array<const char *, 5> kDartTargetNames = {
@@ -693,7 +692,7 @@ PerformancePanelState &GetPerformancePanelState(const State &state) {
     return performance_panel_state;                                   // 返回（可能已同步的）状态引用
 }
 
-// 指令构造器统一在 io/command_sender.h 实现，这里只引入名字，调用点保持不变。
+// 指令构造器统一在 io/command_sender.hpp 实现，这里只引入名字，调用点保持不变。
 // 注意：发送指令**不**顺带进入比赛模式——进入比赛只保留显式的「进入比赛」按钮。
 using RoboGo::io::SendAssemblyCommand;
 using RoboGo::io::SendCommonCommand;
@@ -711,7 +710,7 @@ void SendPerformanceSelection(RoboGo::io::MqttClient &mqtt_client, PerformancePa
     performance_command.set_shooter(performance_state.shooter);       // 填入发射机构选项
     performance_command.set_chassis(performance_state.chassis);       // 填入底盘选项
     performance_command.set_sentry_control(performance_state.sentry_control); // 填入哨兵选项
-    RoboGo::io::PublishCommand(mqtt_client, "RobotPerformanceSelectionCommand", performance_command); // 发布（不进入比赛）
+    RoboGo::io::SendRobotPerformanceSelectionCommand(mqtt_client, performance_command); // 发布（不进入比赛）
 }
 
 /**

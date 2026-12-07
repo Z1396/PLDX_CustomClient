@@ -10,18 +10,16 @@
 // · 提示定级 level 0 普通 / 1 重要 / 2 危急，-1 表示只进日志不弹提示；
 // 队列先剔除超过 6 秒的旧项（与渲染端淡出时长一致），再追加，最后裁到最多 6 条；
 // · 时间统一用 steady_clock，不受系统时间调整影响。
-// 依赖：messages.pb.h、app/robot_registry.h、logging/logging.h。
+// 依赖：messages.pb.h、app/robot_registry.hpp、logging/logging.hpp。
 // 注意：本文件是唯一写 event_toasts 的地方；渲染端（header_panel.cpp）只读。
 // Event 消息文案翻译与顶部提示入队实现。
-// [pch-split] 本模块显式依赖（原由全局 pch.h 隐式提供）
+// [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include <google/protobuf/message.h>
 #include <messages.pb.h>
 // [/pch-split]
-#include "mqtt/event_formatter.h"
-
-#include "app/robot_registry.h"   // GetRobotName：robot_id -> 中文名
-#include "logging/logging.h"
-
+#include "mqtt/event_formatter.hpp"
+#include "app/robot_registry.hpp"   // GetRobotName：robot_id -> 中文名
+#include "logging/logging.hpp"
 namespace RoboGo::mqtt {
 
 using RoboGo::app::robot_registry::GetRobotName;

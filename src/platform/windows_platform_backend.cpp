@@ -2,7 +2,7 @@
 // 实现纹理上传(D3D12)、窗口消息处理、游戏输入捕获切换等，对外行为与 Linux 后端保持一致。
 #ifdef _WIN32
 
-// [pch-split] 本模块显式依赖（原由全局 pch.h 隐式提供）
+// [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include "imgui.h"
 #ifdef _WIN32
 #include <windows.h>
@@ -14,14 +14,12 @@
 #include "imgui_impl_win32.h"
 #endif
 // [/pch-split]
-#include "platform/platform_backend.h"  // 包含平台后端抽象接口声明（PlatformBackend 基类、TextureView、TextureSlot 等）
-#include "app/perf_stats.h"  // 记录图传分辨率（性能面板显示）
-
-#include "app/imgui_setup.h"  // 包含 ImGui 通用初始化与字体加载函数声明
-#include "logging/logging.h"  // 包含 spdlog 日志宏，用于输出运行期诊断信息
-#include "resources.h"  // 包含资源 ID 定义（例如窗口图标 IDI_APP_ICON）
-#include "keyboard_mouse_state_manager.h"  // 累加 Raw Input 上报的相对鼠标位移
-
+#include "platform/platform_backend.hpp"  // 包含平台后端抽象接口声明（PlatformBackend 基类、TextureView、TextureSlot 等）
+#include "app/perf_stats.hpp"  // 记录图传分辨率（性能面板显示）
+#include "app/imgui_setup.hpp"  // 包含 ImGui 通用初始化与字体加载函数声明
+#include "logging/logging.hpp"  // 包含 spdlog 日志宏，用于输出运行期诊断信息
+#include "resources.hpp"  // 包含资源 ID 定义（例如窗口图标 IDI_APP_ICON）
+#include "keyboard_mouse_state_manager.hpp"  // 累加 Raw Input 上报的相对鼠标位移
 // 在调试版本中开启 DX12 调试层，便于发现资源泄漏与 API 误用。
 #ifdef _DEBUG
 #define DX12_ENABLE_DEBUG_LAYER  // 调试构建下定义该宏，表示开启 D3D12 调试层

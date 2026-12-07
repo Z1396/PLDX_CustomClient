@@ -1,10 +1,8 @@
 // 机器人 ID 与显示名的映射实现。
-#include "app/robot_registry.h"
-
-#include "app/number_parser.h"  // 无异常整数解析（from_chars + std::expected）
-#include "app/team_util.h"   // IsRedRobotId：阵营判定单一来源
-#include "logging/logging.h"
-
+#include "app/robot_registry.hpp"
+#include "app/number_parser.hpp"  // 无异常整数解析（from_chars + std::expected）
+#include "app/team_util.hpp"   // IsRedRobotId：阵营判定单一来源
+#include "logging/logging.hpp"
 namespace RoboGo::app::robot_registry {
 
 /**

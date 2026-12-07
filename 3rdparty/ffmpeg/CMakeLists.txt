@@ -22,5 +22,12 @@ else()
     if(ZLIB_FOUND)
         list(APPEND FFMPEG_SYSTEM_LIBS ZLIB::ZLIB)
     endif()
+    # 2026-12-05 重建：启用 libx265 编码器（GPL）。静态 libavcodec.a 仍保留
+    # 对 x265 的未解析符号，最终可执行文件/共享库必须显式链接。
+    find_library(X265_LIB NAMES x265)
+    if(NOT X265_LIB)
+        message(FATAL_ERROR "未找到 libx265：当前 libavcodec.a 含 HEVC 编码器，需要安装 libx265-dev")
+    endif()
+    list(APPEND FFMPEG_SYSTEM_LIBS ${X265_LIB})
 endif()
 target_link_libraries(ffmpeg INTERFACE ${AVCODEC_LIB} ${SWSCALE_LIB} ${AVUTIL_LIB} ${FFMPEG_SYSTEM_LIBS})

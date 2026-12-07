@@ -3,15 +3,14 @@
 // run() 以 detached 协程常驻，内部「连接→订阅→recv 循环→异常重连」，并通过
 // 原子修订号(endpoint_revision)与标志(is_client_id_updated)感知主线程的参数变更并重建连接。
 // 依赖：async_mqtt、Boost.Asio 协程、spdlog、RoboGo::logging（网络抓包）。
-// [pch-split] 本模块显式依赖（原由全局 pch.h 隐式提供）
+// [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include <boost/asio/experimental/awaitable_operators.hpp>
 #include <async_mqtt/all.hpp>
 // [/pch-split]
-#include "mqtt_client.h"
-// 本编译单元的主头文件(声明 MqttClient)
-#include "logging/logging.h"  // 网络报文抓包接口(log_network_payload)
-#include "mqtt/mqtt_router.h"   // AllTopics()：订阅清单的唯一来源  // 网络报文抓包接口(log_network_payload)
-
+#include "mqtt_client.hpp"// 本编译单元的主头文件(声明 MqttClient)
+#include "io/reconnect_backoff.hpp"  // 有上限的指数退避（纯函数，可单测）
+#include "logging/logging.hpp"  // 网络报文抓包接口(log_network_payload)
+#include "mqtt/mqtt_router.hpp"   // AllTopics()：订阅清单的唯一来源
 // 匿名命名空间：本编译单元内部的辅助函数与类型，不对外暴露
 namespace {  // 匿名命名空间：本编译单元内部辅助函数与类型，不对外暴露
 
@@ -20,8 +19,6 @@ namespace {  // 匿名命名空间：本编译单元内部辅助函数与类型�
 
     // 单次 MQTT 操作（连接/订阅/收发等）的最长等待时间
     constexpr auto mqtt_operation_timeout = std::chrono::seconds(5);  // 5 秒；当前仅用于下面的 PINGRESP 接收超时
-    // 连接失败后重连前的等待间隔
-    constexpr auto mqtt_reconnect_delay = std::chrono::milliseconds(100);  // 100ms 退避：既避免空转打满 CPU，又能快速恢复
     // MQTT 心跳（keep-alive）间隔，单位秒
     constexpr std::uint16_t mqtt_keep_alive_seconds = 5;  // 交给 broker 的心跳周期，超过 1.5 倍未通信即判定断线
 
@@ -92,8 +89,10 @@ struct RoundContext {
     std::string client_id_cloned;                         // 本轮 client_id 副本
     std::shared_ptr<async_mqtt::client<async_mqtt::protocol_version::v3_1_1,
                                        async_mqtt::protocol::mqtt>> client;  // 本轮连接对象
-    bool need_reconnect = false;                          // 是否需要在清理后走 100ms 退避
+    bool need_reconnect = false;                          // 是否需要在清理后走退避
     bool waiting_for_client_id_logged = false;            // 跨轮保留：等待登录提示只打一次
+    std::uint32_t consecutive_failures = 0;               // 连续失败计数（跨轮保留，成功后复位）
+    std::string failure_reason;                           // 本轮失败原因，供重连诊断
 
     void ResetRound() {                                   // 等价于原来每轮重新声明局部变量
         endpoint_revision_snapshot = 0;                      // 本轮参数基线
@@ -103,6 +102,7 @@ struct RoundContext {
         client_id_cloned.clear();                             // 本轮 client_id 副本    
         client.reset();                                         // 本轮连接对象重置
         need_reconnect = false;                                // 本轮是否需要重连
+        failure_reason.clear();                                // 本轮失败原因
     }
 };
 
@@ -113,11 +113,14 @@ struct RoundContext {
     MqttClient::MqttClient(boost::asio::io_context &io_context,  // 共用 IO 上下文
                            std::string host_ip,  // broker 地址
                            std::string port,  // broker 端口
-                           const std::function<void(const std::string &topic, const std::string &payload)> &on_receive_message)  // 下行回调
+                           const std::function<void(const std::string &topic, const std::string &payload)> &on_receive_message,  // 下行回调
+                           const bool subscribe_qos1)  // 下行订阅 QoS
         : host_ip(std::move(host_ip)),  // 移动构造，避免多一次字符串深拷贝
           port(std::move(port)),  // 同上
-          on_receive_message(on_receive_message) {  // 拷贝 std::function(可能已捕获 this，需保证生命周期长于本对象)
-        SPDLOG_INFO("创建MQTT客户端 host={} port={}", this->host_ip, this->port);  // 显式 this-> 以区分入参与同名成员
+          on_receive_message(on_receive_message),  // 拷贝 std::function(可能已捕获 this，需保证生命周期长于本对象)
+          subscribe_qos1_(subscribe_qos1) {  // 订阅 QoS 只读配置
+        SPDLOG_INFO("创建MQTT客户端 host={} port={} subscribe_qos={}",
+                    this->host_ip, this->port, subscribe_qos1_ ? 1 : 0);
         // 在 io_context 上分离式启动连接主循环
         /*1. 第一个参数：io_context
         协程的调度器，协程里面所有 `co_await`（async_read/async_connect/async_write）都跑在这个 io_context 事件循环上。
@@ -256,6 +259,10 @@ struct RoundContext {
         while (is_running.load(std::memory_order_relaxed)) {  
             round.ResetRound();  // 等价于原来每轮重新声明局部变量；等待登录提示跨轮保留
             co_await ConnectOnce(round);  // 一整轮；内部的 co_return 等价于原来的 continue
+            // 统一收尾：无论本轮是参数变更、握手失败、连接失败、订阅失败还是收包中断，
+            // 都在这里释放 active_client 并按需退避。旧实现把收尾放在 ConnectOnce 末尾，
+            // 导致握手/连接失败提前 co_return 时跳过清理与退避，形成忙等重连。
+            co_await CleanupAndBackoff(round);
         }
         // 循环结束（收到 stop）：复位状态并记录
         connection_state.store(ConnectionState::Idle, std::memory_order_release);
@@ -278,7 +285,6 @@ struct RoundContext {
         auto &client = round.client;// 引用当前连接的 client 对象，用于后续操作
         bool &need_reconnect = round.need_reconnect;// 记录本轮是否需要退避后重连
         bool &waiting_for_client_id_logged = round.waiting_for_client_id_logged;// 记录本轮是否等待 client_id 登录
-
         // 记录本轮 endpoint 修订号快照，用于后续"是否发生变化"的快速比对
         endpoint_revision_snapshot = endpoint_revision.load(std::memory_order_acquire);
         {  // 加锁拷贝配置，避免持锁跨越 co_await
@@ -344,8 +350,9 @@ struct RoundContext {
                 if (is_running.load(std::memory_order_relaxed)) {
                     connection_state.store(ConnectionState::Failed, std::memory_order_release);
                 }
+                round.failure_reason = "handshake: " + handshake_ec.message();
                 need_reconnect = true;
-                co_return;  // 原 continue（注意：跳过清理与退避，与原实现一致）
+                co_return;  // 原 continue（收尾统一由 run() 调用 CleanupAndBackoff）
             }
             SPDLOG_INFO("MQTT底层网络协议握手成功 peer={} client_id={}", peer, client_id_cloned);
 
@@ -375,6 +382,7 @@ struct RoundContext {
                 if (is_running.load(std::memory_order_relaxed)) {
                     connection_state.store(ConnectionState::Failed, std::memory_order_release);
                 }
+                round.failure_reason = "connect: " + start_ec.message();
                 need_reconnect = true;
                 co_return;  // 原 continue
             }
@@ -395,10 +403,12 @@ struct RoundContext {
             const auto topics = RoboGo::mqtt::AllTopics();
             std::vector<async_mqtt::topic_subopts> sub_entry;
             sub_entry.reserve(topics.size());
+            const auto subscribe_qos = subscribe_qos1_ ? async_mqtt::qos::at_least_once
+                                                       : async_mqtt::qos::at_most_once;
             for (const auto &entry : topics) {
-                sub_entry.emplace_back(std::string(entry.topic), async_mqtt::qos::at_most_once);
+                sub_entry.emplace_back(std::string(entry.topic), subscribe_qos);
             }
-            SPDLOG_INFO("MQTT订阅话题数={}", sub_entry.size());
+            SPDLOG_INFO("MQTT订阅话题数={} requested_qos={}", sub_entry.size(), subscribe_qos1_ ? 1 : 0);
             const auto subscribe_packet_id = client->acquire_unique_packet_id();
             if (!subscribe_packet_id.has_value()) {
                 SPDLOG_WARN("MQTT订阅失败：无可用报文ID peer={}", peer);
@@ -416,10 +426,79 @@ struct RoundContext {
                 if (is_running.load(std::memory_order_relaxed)) {
                     connection_state.store(ConnectionState::Failed, std::memory_order_release);
                 }
+                round.failure_reason = "subscribe: " + subscribe_ec.message();
                 need_reconnect = true;
                 co_return;  // 原 continue
             }
-            SPDLOG_INFO("MQTT话题订阅成功 peer={} topic_count={}", peer, 23);
+            if (!suback_opt.has_value()) {  // 没有 SUBACK 就不能认为订阅生效
+                SPDLOG_WARN("MQTT订阅未收到SUBACK peer={}", peer);
+                connection_state.store(ConnectionState::Failed, std::memory_order_release);
+                round.failure_reason = "subscribe: missing SUBACK";
+                need_reconnect = true;
+                co_return;
+            }
+
+            // 逐 topic 解析 SUBACK：只有返回码为 success_* 才算订阅成功。
+            // 旧实现无论 broker 返回什么都打印固定的 topic_count=23，会把失败掩盖成成功。
+            const auto &entries = suback_opt->entries();
+            std::vector<TopicSubscription> status;
+            status.reserve(topics.size());
+            std::size_t failed_count = 0;
+            std::size_t granted_qos1 = 0;
+            for (std::size_t i = 0; i < topics.size(); ++i) {
+                TopicSubscription item;
+                item.topic = std::string(topics[i].topic);
+                if (i < entries.size()) {
+                    switch (entries[i]) {
+                        case async_mqtt::suback_return_code::success_maximum_qos_0:
+                            item.ok = true;
+                            item.granted_qos = 0;
+                            break;
+                        case async_mqtt::suback_return_code::success_maximum_qos_1:
+                            item.ok = true;
+                            item.granted_qos = 1;
+                            ++granted_qos1;
+                            break;
+                        case async_mqtt::suback_return_code::success_maximum_qos_2:
+                            item.ok = true;
+                            item.granted_qos = 2;
+                            ++granted_qos1;
+                            break;
+                        case async_mqtt::suback_return_code::failure:
+                            break;
+                    }
+                }
+                if (!item.ok) {
+                    ++failed_count;
+                    SPDLOG_WARN("MQTT订阅被拒绝 topic={} peer={}", item.topic, peer);
+                }
+                status.push_back(std::move(item));
+            }
+            {
+                std::lock_guard<std::mutex> lock(subscription_mutex);
+                subscription_status_ = status;
+            }
+            SPDLOG_INFO("MQTT SUBACK 结果 peer={} ok={} failed={} granted_qos1={}",
+                        peer, status.size() - failed_count, failed_count, granted_qos1);
+            if (subscribe_qos1_ && granted_qos1 == 0 && !status.empty()) {
+                // broker 可以降级授予：请求 QoS1 但全部授予 QoS0 时，下行仍是「至多一次」。
+                // 不当作失败（部分裁判系统实现如此），但必须明示，避免误以为已有 QoS1 保障。
+                SPDLOG_WARN("MQTT broker 将全部订阅降级为 QoS0，下行不保证至少一次 peer={}", peer);
+            }
+            if (failed_count > 0) {  // 任一下行话题没订上，界面会静默缺数据，按失败重连
+                connection_state.store(ConnectionState::Failed, std::memory_order_release);
+                round.failure_reason = "SUBACK rejected " + std::to_string(failed_count) + " topic(s)";
+                need_reconnect = true;
+                co_return;
+            }
+
+            // 订阅成功：复位退避计数并记录为已连接。
+            round.consecutive_failures = 0;
+            {
+                std::lock_guard<std::mutex> lock(subscription_mutex);
+                reconnect_status_.consecutive_failures = 0;
+                reconnect_status_.next_retry_ms = 0;
+            }
             connection_state.store(ConnectionState::Connected, std::memory_order_release);  // publish() 从这一刻起才真正发送
 
             // 订阅后检测到参数变更，主动断开连接
@@ -458,16 +537,18 @@ struct RoundContext {
                 connection_state.store(ConnectionState::Failed, std::memory_order_release);
             }
             need_reconnect = true;
+            round.failure_reason = "exception: " + error.code().message();
         } catch (const std::exception &error) {  // 其它标准异常(如内存分配失败)
             SPDLOG_ERROR("MQTT运行异常 peer={} message={}", peer, error.what());
             if (is_running.load(std::memory_order_relaxed)) {
                 connection_state.store(ConnectionState::Failed, std::memory_order_release);
             }
             need_reconnect = true;
+            round.failure_reason = std::string("exception: ") + error.what();
         }
 
-        // 原实现中只有非 continue 路径能走到清理与退避
-        co_await CleanupAndBackoff(round);
+        // 收尾统一由 run() 在 ConnectOnce 返回后执行，保证所有提前 co_return 的失败路径
+        // 也会释放 active_client 并进入退避，不会形成忙等重连。
         co_return;
     }
 
@@ -496,6 +577,7 @@ struct RoundContext {
                     connection_state.store(ConnectionState::Failed, std::memory_order_release);
                 }
                 need_reconnect = true;
+                round.failure_reason = "recv: " + recv_ec.message();
                 break;
             }
             if (!pv_opt.has_value()) {  // 没有错误码但没有报文：对端已正常关闭连接
@@ -504,6 +586,7 @@ struct RoundContext {
                     connection_state.store(ConnectionState::Failed, std::memory_order_release);
                 }
                 need_reconnect = true;
+                round.failure_reason = "recv: peer closed";
                 break;
             }
             {  // 有报文才分发
@@ -530,8 +613,8 @@ struct RoundContext {
     }
 
     /**
-     * @brief 清理本轮活动连接，并在出错时做 100ms 退避。
-     * @note 说明：原实现里 continue 路径会跳过这一段，因此只由 ConnectOnce 的正常/异常收尾路径调用。
+     * @brief 清理本轮活动连接，并在出错时按有上限的指数退避等待。
+     * @note 由 run() 在每一轮 ConnectOnce 返回后统一调用；成功订阅时计数已在 ConnectOnce 复位。
      */
     boost::asio::awaitable<void> MqttClient::CleanupAndBackoff(RoundContext &round) {
         std::string &peer = round.peer;
@@ -542,16 +625,41 @@ struct RoundContext {
         SPDLOG_DEBUG("MQTT活动连接已清理 peer={}", peer);
 
         if (round.need_reconnect) {  // 仅在出错时退避，正常参数变更无需等待
-            SPDLOG_WARN("MQTT将在{}ms后尝试重连 peer={}",
-                        std::chrono::duration_cast<std::chrono::milliseconds>(mqtt_reconnect_delay).count(),
-                        peer);
-            boost::asio::steady_timer timer(round.executor, mqtt_reconnect_delay);
+            ++round.consecutive_failures;
+            const auto delay = RoboGo::io::ComputeReconnectDelay(round.consecutive_failures);
+            {
+                std::lock_guard<std::mutex> lock(subscription_mutex);
+                reconnect_status_.consecutive_failures = round.consecutive_failures;
+                reconnect_status_.next_retry_ms =
+                        std::chrono::duration_cast<std::chrono::milliseconds>(delay).count();
+                reconnect_status_.last_disconnect_reason = round.failure_reason;
+            }
+            SPDLOG_WARN("MQTT将在{}ms后尝试重连 peer={} failures={} reason={}",
+                        std::chrono::duration_cast<std::chrono::milliseconds>(delay).count(),
+                        peer, round.consecutive_failures, round.failure_reason);
+            boost::asio::steady_timer timer(round.executor, delay);
             auto [error_code] = co_await timer.async_wait(boost::asio::as_tuple(boost::asio::use_awaitable));
             if (error_code) {  // 定时器被取消(如 io_context 停止)
                 SPDLOG_ERROR("MQTT重连等待失败 peer={} message={}", peer, error_code.message());
             }
         }
         co_return;
+    }
+
+    /**
+     * @brief 返回最近一次 SUBACK 的逐 topic 结果（线程安全副本）。
+     */
+    std::vector<MqttClient::TopicSubscription> MqttClient::get_subscription_status() const {
+        std::lock_guard<std::mutex> lock(subscription_mutex);
+        return subscription_status_;
+    }
+
+    /**
+     * @brief 返回重连诊断快照（线程安全副本）。
+     */
+    MqttClient::ReconnectStatus MqttClient::get_reconnect_status() const {
+        std::lock_guard<std::mutex> lock(subscription_mutex);
+        return reconnect_status_;
     }
 
     /**

@@ -1,15 +1,15 @@
 // 比赛全局类 MQTT 消息处理（协议 2.2.3 ~ 2.2.7）：比赛状态、全局单位、后勤、特殊机制、事件。
-// [pch-split] 本模块显式依赖（原由全局 pch.h 隐式提供）
+// [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include <google/protobuf/message.h>
 #include <messages.pb.h>
 // [/pch-split]
-#include "mqtt/handlers.h"
-
-#include "app/robot_registry.h"      // kRobotTypeToSlot：兵种 -> 本地槽位映射
-#include "app/team_util.h"           // IsRedRobotId：robot_id 阵营判定单一来源
-#include "logging/logging.h"         // SPDLOG_*
-#include "mqtt/event_formatter.h"    // Event 文案翻译与顶部提示入队
-
+#include "mqtt/handlers.hpp"
+#include "app/robot_registry.hpp"      // kRobotTypeToSlot：兵种 -> 本地槽位映射
+#include "app/team_util.hpp"           // IsRedRobotId：robot_id 阵营判定单一来源
+#include "logging/logging.hpp"         // SPDLOG_*
+#include "mqtt/event_formatter.hpp"    // Event 文案翻译与顶部提示入队
+#include "mqtt/event_dedup.hpp"        // QoS1 重投去重
+#include "mqtt/protocol_stats.hpp"    // F3 页最近字段摘要
 namespace RoboGo::mqtt {
 
 // 2.2.3 比赛全局状态（5Hz，见协议表 2-1）：局号、比分、阶段、阶段剩余秒数、胜负。
@@ -27,6 +27,12 @@ void HandleGameStatus(State &state, std::string_view topic, const std::string &p
         return;
     }
     // 【2027 变更】空中支援已移除，原「进入比赛中即重置空中支援反制次数」的上升沿处理一并删除。
+    char summary[160];
+    std::snprintf(summary, sizeof(summary), "round=%u stage=%u red=%u blue=%u countdown=%ds",
+                  game_status.current_round(), game_status.current_stage(),
+                  game_status.red_score(), game_status.blue_score(),
+                  game_status.stage_countdown_sec());
+    RecordTopicSummary(topic, summary);
     state.game_status = std::move(game_status);
 }
 
@@ -38,6 +44,12 @@ void HandleGlobalUnitStatus(State &state, std::string_view topic, const std::str
         return;
     }
     // 不能 move：后面还要从这份消息里读 robot_health() / robot_bullets() 派生双方面板数据。
+    char summary[160];
+    std::snprintf(summary, sizeof(summary), "base=%u/%u enemy_base=%u/%u robots=%d",
+                  global_unit_status.base_health(), global_unit_status.base_shield(),
+                  global_unit_status.enemy_base_health(), global_unit_status.enemy_base_shield(),
+                  global_unit_status.robot_health_size());
+    RecordTopicSummary(topic, summary);
     state.global_unit_status = global_unit_status;
 
     // 同一份数据驱动左右双方血量面板（弹量只有己方），也是 CustomControl 敌方血量透传的数据源。
@@ -152,6 +164,13 @@ void HandleGlobalUnitStatus(State &state, std::string_view topic, const std::str
 void HandleGlobalLogisticsStatus(State &state, std::string_view topic, const std::string &payload) {
     GlobalLogisticsStatus global_logistics_status;
     if (ParseInto(topic, payload, global_logistics_status)) {
+        char summary[160];
+        std::snprintf(summary, sizeof(summary), "economy=%u total_economy=%llu tech=%u enc=%u",
+                      global_logistics_status.remaining_economy(),
+                      static_cast<unsigned long long>(global_logistics_status.total_economy_obtained()),
+                      global_logistics_status.tech_level(),
+                      global_logistics_status.encryption_level());
+        RecordTopicSummary(topic, summary);
         state.global_logistics_status = std::move(global_logistics_status);
     }
 }
@@ -160,6 +179,9 @@ void HandleGlobalLogisticsStatus(State &state, std::string_view topic, const std
 void HandleGlobalSpecialMechanism(State &state, std::string_view topic, const std::string &payload) {
     GlobalSpecialMechanism global_special_mechanism;
     if (ParseInto(topic, payload, global_special_mechanism)) {
+        char summary[160];
+        std::snprintf(summary, sizeof(summary), "mechanisms=%d", global_special_mechanism.mechanism_id_size());
+        RecordTopicSummary(topic, summary);
         state.global_special_mechanism = std::move(global_special_mechanism);
     }
 }
@@ -171,8 +193,18 @@ void HandleEvent(State &state, std::string_view topic, const std::string &payloa
     if (!ParseInto(topic, payload, event)) {
         return;
     }
+    // QoS1 重投去重：必须在写日志/Toast 之前判断，保证同一事件只产生一次业务副作用。
+    static EventDeduplicator deduplicator;
+    if (!deduplicator.ShouldProcess(payload, EventDeduplicator::Clock::now())) {
+        SPDLOG_DEBUG("忽略 QoS1 重投的 Event event_id={}", event.event_id());
+        return;
+    }
     //FormatEventText表示格式化事件文本，用于系统日志和顶部提示
     const std::string text = FormatEventText(event);
+    char summary[160];
+    std::snprintf(summary, sizeof(summary), "event_id=%d param=%s",
+                  static_cast<int>(event.event_id()), event.param().c_str());
+    RecordTopicSummary(topic, summary);
     AppendSystemLog(state, 0, text);                       // 事件日志统一 INFO 级
     PushEventToast(state, event.event_id(), text);          // 按事件号决定是否弹提示
 }

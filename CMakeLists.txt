@@ -263,6 +263,7 @@ add_embedded_resource("resources/map.png" "embedded_map_png")
 add_embedded_resource("resources/map_terrain.png" "embedded_map_terrain_png")  # 地形分层叠加层（由 2027 高度掩膜生成，带 alpha）
 add_embedded_resource("resources/zcool.ttf" "embedded_zcool_font")
 add_embedded_resource("proto/messages.proto" "embedded_messages_proto")
+add_embedded_resource("resources/hevc_param_sets_2026.h265" "embedded_hevc_param_sets_2026")
 
 # add executable
 add_executable(RoboGo WIN32
@@ -274,12 +275,17 @@ add_executable(RoboGo WIN32
     src/app/perf_stats.cpp
     src/app/imgui_setup.cpp
     src/custom_control_payload.cpp
+    src/protocol/outgoing_validator.cpp
+    src/protocol/radar_wire.cpp
+    src/protocol/message_metadata.cpp
     src/main_window.cpp
     src/mqtt/event_formatter.cpp
+    src/mqtt/event_dedup.cpp
     src/mqtt/handlers_match.cpp
     src/mqtt/handlers_robot.cpp
     src/mqtt/handlers_ui.cpp
     src/mqtt/mqtt_router.cpp
+    src/mqtt/protocol_stats.cpp
     src/keyboard_mouse_state_manager.cpp
     src/panel/bottom_panel.cpp
     src/panel/buff_panel.cpp
@@ -290,13 +296,18 @@ add_executable(RoboGo WIN32
     src/panel/mini_map.cpp
     src/panel/panel_layout.cpp
     src/panel/perf_panel.cpp
+    src/panel/protocol_panel.cpp
     src/panel/robot_status_panel.cpp
     src/panel/start_panel.cpp
     src/logging/logging.cpp
     src/io/mqtt_client.cpp
+    src/io/command_service.cpp
     src/io/serial_controller.cpp
     src/io/video_stream_receiver.cpp
+    src/state/timed_state.cpp
     src/video/rgba_image_transform.cpp
+    src/video/video_types.cpp
+    src/video/video_stats.cpp
     src/video/video_decoder.cpp
     src/video/video_shards_manager.cpp
     src/video/video_stream_manager.cpp
@@ -312,7 +323,7 @@ if(WIN32)
     target_include_directories(robogo_resources PRIVATE include resources)
     target_link_libraries(RoboGo PRIVATE robogo_resources)
 endif()
-target_precompile_headers(RoboGo PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/include/pch.h>")
+target_precompile_headers(RoboGo PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/include/pch.hpp>")
 target_include_directories(RoboGo PRIVATE
     include
     gen
@@ -381,11 +392,15 @@ add_executable(RoboGoTests
     tests/test_main.cpp
     src/app/robot_registry.cpp
     src/custom_control_payload.cpp
+    src/protocol/outgoing_validator.cpp
+    src/protocol/radar_wire.cpp
+    src/protocol/message_metadata.cpp
     src/mqtt/event_formatter.cpp
+    src/mqtt/event_dedup.cpp
     gen/messages.pb.cc
 )
 target_include_directories(RoboGoTests PRIVATE include gen src)
-target_precompile_headers(RoboGoTests PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/include/pch.h>")
+target_precompile_headers(RoboGoTests PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/include/pch.hpp>")
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     target_compile_options(RoboGoTests PRIVATE -Wno-everything -Wall -Wextra)
 endif()
@@ -404,3 +419,118 @@ target_link_libraries(RoboGoTests PRIVATE
     stb
 )
 add_test(NAME robogo_unit COMMAND RoboGoTests)
+
+# ---------------------------------------------------------------------------
+# 视频独立测试：固定 Annex-B 字节序列、可控时钟速率、UDP 分片计数和 FFmpeg 能力探测。
+# 不依赖网络、窗口、GPU 或真实相机。
+# ---------------------------------------------------------------------------
+add_executable(VideoStatsTests
+    tests/video_stats_test.cpp
+    src/app/perf_stats.cpp
+    src/video/video_types.cpp
+    src/video/video_stats.cpp
+)
+target_include_directories(VideoStatsTests PRIVATE include src ${GENERATED_RESOURCE_DIR})
+target_precompile_headers(VideoStatsTests PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/include/pch.hpp>")
+target_compile_definitions(VideoStatsTests PRIVATE SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_INFO)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    target_compile_options(VideoStatsTests PRIVATE -Wno-everything -Wall -Wextra)
+endif()
+target_link_libraries(VideoStatsTests PRIVATE spdlog::spdlog imgui readerwriterqueue ffmpeg)
+add_test(NAME video_stats COMMAND VideoStatsTests)
+
+add_executable(VideoReceiverTests
+    tests/video_receiver_test.cpp
+    src/video/video_shards_manager.cpp
+    src/video/video_types.cpp
+    src/video/video_decoder.cpp
+    src/video/video_stats.cpp
+    src/app/perf_stats.cpp
+    src/logging/logging.cpp
+    ${EMBEDDED_RESOURCE_SOURCES}
+)
+target_include_directories(VideoReceiverTests PRIVATE include gen src ${GENERATED_RESOURCE_DIR})
+target_precompile_headers(VideoReceiverTests PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/include/pch.hpp>")
+target_compile_definitions(VideoReceiverTests PRIVATE SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_INFO)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    target_compile_options(VideoReceiverTests PRIVATE -Wno-everything -Wall -Wextra)
+endif()
+if(WIN32)
+    target_compile_definitions(VideoReceiverTests PRIVATE _WIN32_WINNT=0x0601)
+endif()
+target_link_libraries(VideoReceiverTests PRIVATE
+    spdlog::spdlog
+    utf8_validity
+    protobuf::libprotobuf-lite
+    async_mqtt_asio_bind
+    ffmpeg
+    imgui
+    readerwriterqueue
+    stb
+)
+add_test(NAME video_receiver COMMAND VideoReceiverTests)
+
+# Task 12b：HEVC 编码参数矩阵。直接链接随附 FFmpeg 的 libx265，逐项验证
+# 分辨率/GOP/B 帧/intra-refresh/10bit/4:4:4，并回读解码校验。
+add_executable(HevcEncodeMatrix tests/hevc_encode_matrix.cpp)
+target_link_libraries(HevcEncodeMatrix PRIVATE ffmpeg)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    target_compile_options(HevcEncodeMatrix PRIVATE -Wno-everything)
+endif()
+add_test(NAME hevc_encode_matrix COMMAND HevcEncodeMatrix)
+
+# F04：能量机关字段、10Hz 限频、未连接与非法 topic/type 的独立回归。
+add_executable(RuneCommandTests
+    tests/rune_command_test.cpp
+    src/io/command_service.cpp
+    src/protocol/outgoing_validator.cpp
+    gen/messages.pb.cc
+)
+target_include_directories(RuneCommandTests PRIVATE include gen src)
+target_precompile_headers(RuneCommandTests PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/include/pch.hpp>")
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    target_compile_options(RuneCommandTests PRIVATE -Wno-everything -Wall -Wextra)
+endif()
+target_compile_definitions(RuneCommandTests PRIVATE SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_INFO)
+if(WIN32)
+    target_compile_definitions(RuneCommandTests PRIVATE _WIN32_WINNT=0x0601)
+endif()
+target_link_libraries(RuneCommandTests PRIVATE
+    spdlog::spdlog
+    utf8_validity
+    protobuf::libprotobuf-lite
+    async_mqtt_asio_bind
+    ffmpeg
+    imgui
+    readerwriterqueue
+    stb
+)
+add_test(NAME rune_command COMMAND RuneCommandTests)
+
+# P0：TimedState 时效判定 + CommandService 预检/限频/幂等/回执/超时。
+add_executable(P0FeatureTests
+    tests/p0_feature_test.cpp
+    src/io/command_service.cpp
+    src/state/timed_state.cpp
+    src/protocol/message_metadata.cpp
+    src/protocol/outgoing_validator.cpp
+    gen/messages.pb.cc
+)
+target_include_directories(P0FeatureTests PRIVATE include gen src)
+target_precompile_headers(P0FeatureTests PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/include/pch.hpp>")
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    target_compile_options(P0FeatureTests PRIVATE -Wno-everything -Wall -Wextra)
+endif()
+target_compile_definitions(P0FeatureTests PRIVATE SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_INFO)
+target_link_libraries(P0FeatureTests PRIVATE
+    spdlog::spdlog
+    utf8_validity
+    protobuf::libprotobuf-lite
+)
+add_test(NAME p0_features COMMAND P0FeatureTests)
+
+# ---------------------------------------------------------------------------
+# 独立通信 SDK（Task15/16）：静态 C++ 库 + C ABI 共享库，不改变主程序链接关系。
+# ---------------------------------------------------------------------------
+add_subdirectory(sdk)
+

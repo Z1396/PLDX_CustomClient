@@ -26,6 +26,8 @@
     python tools/mock_rm_server.py --port 3334        # 换端口（记得在客户端改地址）
     python tools/mock_rm_server.py --no-custom-byte   # 关闭 50Hz 自定义数据流（调试视频时）
     python tools/mock_rm_server.py --selftest         # 自检：握手/订阅/全量编码/指令闭环
+    python tools/mock_rm_server.py --replay logs/xxx/network_capture.bin
+                                                       # 回放抓包中的 MQTT 下行（不再跑模拟数据）
 
     RoboGo 侧：服务器地址填 127.0.0.1:3333，选任意机器人登录即可连接。
     界面上的按钮会真的改变这个"裁判系统"的状态（金币、装配、飞镖、哨兵…），
@@ -47,7 +49,13 @@
 """
 
 import argparse
+import base64
+import binascii
+import json
+import math
+import os
 import random
+import re
 import socket
 import struct
 import sys
@@ -185,6 +193,478 @@ def pb_message(field: int, payload: bytes) -> bytes:
     @note 嵌套消息的 payload 本身已是完整序列化结果，外层只加字段头 + 长度。
     """
     return _tag(field, 2) + _varint(len(payload)) + payload
+
+
+# ---------------------------------------------------------------------------
+# 一(c)、JSON 场景字段表与编码
+#   直接读取本仓库 proto/messages.proto 的字段名/编号/类型，避免维护第二份映射。
+# ---------------------------------------------------------------------------
+
+
+class ScenarioValidationError(ValueError):
+    """场景 JSON、topic、字段名、字段类型或取值范围非法。"""
+
+
+def _proto_path():
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "proto", "messages.proto")
+
+
+def _load_proto_schema():
+    """返回 {message: {field: (number, proto_type, repeated)}} 与顶层 topic 集合。"""
+    try:
+        with open(_proto_path(), "r", encoding="utf-8") as handle:
+            text = handle.read()
+    except OSError as exc:
+        raise ScenarioValidationError("无法读取 proto/messages.proto: %s" % exc)
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    text = re.sub(r"//[^\n]*", "", text)
+    messages = {}
+    top_level = set()
+    for match in re.finditer(r"(?m)^\s*message\s+([A-Za-z_]\w*)\s*\{", text):
+        name = match.group(1)
+        if match.start() == 0 or text[text.rfind("\n", 0, match.start()) + 1:match.start()].strip() == "":
+            # 行首只有空白；结合上一条非空白字符判断是否为嵌套定义。
+            prefix = text[:match.start()]
+            depth = prefix.count("{") - prefix.count("}")
+            if depth == 0:
+                top_level.add(name)
+        depth = 1
+        pos = match.end()
+        while depth and pos < len(text):
+            next_open = text.find("{", pos)
+            next_close = text.find("}", pos)
+            if next_close < 0:
+                break
+            if 0 <= next_open < next_close:
+                depth += 1
+                pos = next_open + 1
+            else:
+                depth -= 1
+                pos = next_close + 1
+        if depth:
+            raise ScenarioValidationError("proto 中 %s 的花括号不配对" % name)
+        body = text[match.end():next_close]
+        fields = {}
+        nested_depth = 0
+        field_pattern = re.compile(
+            r"^\s*(repeated|optional|required)\s+"
+            r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s+"
+            r"([A-Za-z_]\w*)\s*=\s*(\d+)\s*(?:\[[^\]]*\])?\s*;")
+        for line in body.splitlines():
+            # 只收集当前 message 直接包含的字段，跳过嵌套 message 的字段。
+            if nested_depth == 0:
+                field_match = field_pattern.match(line)
+                if field_match:
+                    label, field_type, field_name, number = field_match.groups()
+                    fields[field_name] = (int(number), field_type, label == "repeated")
+            nested_depth += line.count("{") - line.count("}")
+        if not fields:
+            raise ScenarioValidationError("proto 消息 %s 未解析出字段" % name)
+        messages[name] = fields
+    if not messages:
+        raise ScenarioValidationError("proto/messages.proto 未解析出 message")
+    referenced = {proto_type for fields in messages.values()
+                  for _number, proto_type, _repeated in fields.values()
+                  if proto_type in messages}
+    # RadarSingleRobotInfo 只作为 RadarInfoToClient 的嵌套元素，不是独立 MQTT topic。
+    return messages, top_level - referenced
+
+
+_PROTO_SCHEMA = None
+_SCENARIO_TOPICS = None
+
+
+def _schema():
+    global _PROTO_SCHEMA, _SCENARIO_TOPICS
+    if _PROTO_SCHEMA is None:
+        _PROTO_SCHEMA, _SCENARIO_TOPICS = _load_proto_schema()
+    return _PROTO_SCHEMA
+
+
+def _reject_duplicate_json_keys(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ScenarioValidationError("JSON 中存在重复键 %r" % key)
+        obj[key] = value
+    return obj
+
+
+def _reject_json_constant(text):
+    raise ScenarioValidationError("JSON 不允许 NaN/Infinity 常量: %s" % text)
+
+
+def _validate_scalar(value, proto_type, context):
+    """校验标量并返回适合现有编码器的值。"""
+    if proto_type == "bool":
+        if not isinstance(value, bool):
+            raise ScenarioValidationError("%s 必须是 bool" % context)
+        return value
+    integer_ranges = {
+        "uint32": (0, 0xFFFFFFFF), "fixed32": (0, 0xFFFFFFFF),
+        "int32": (-0x80000000, 0x7FFFFFFF), "sint32": (-0x80000000, 0x7FFFFFFF),
+        "sfixed32": (-0x80000000, 0x7FFFFFFF),
+        "uint64": (0, 0xFFFFFFFFFFFFFFFF), "fixed64": (0, 0xFFFFFFFFFFFFFFFF),
+        "int64": (-0x8000000000000000, 0x7FFFFFFFFFFFFFFF),
+        "sint64": (-0x8000000000000000, 0x7FFFFFFFFFFFFFFF),
+        "sfixed64": (-0x8000000000000000, 0x7FFFFFFFFFFFFFFF),
+    }
+    if proto_type in integer_ranges:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ScenarioValidationError("%s 必须是整数" % context)
+        low, high = integer_ranges[proto_type]
+        if not low <= value <= high:
+            raise ScenarioValidationError("%s 超出 %s 范围 [%d,%d]"
+                                          % (context, proto_type, low, high))
+        return value
+    if proto_type in ("float", "double"):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ScenarioValidationError("%s 必须是数字" % context)
+        value = float(value)
+        if not math.isfinite(value):
+            raise ScenarioValidationError("%s 必须是有限数字" % context)
+        if proto_type == "float" and not -3.4028235e38 <= value <= 3.4028235e38:
+            raise ScenarioValidationError("%s 超出 float 范围" % context)
+        return value
+    if proto_type == "string":
+        if not isinstance(value, str):
+            raise ScenarioValidationError("%s 必须是字符串" % context)
+        return value
+    if proto_type == "bytes":
+        if isinstance(value, str):
+            try:
+                return base64.b64decode(value, validate=True)
+            except (binascii.Error, ValueError) as exc:
+                raise ScenarioValidationError(
+                    "%s 必须是 base64 字符串或 0~255 整数数组: %s" % (context, exc))
+        if not isinstance(value, list):
+            raise ScenarioValidationError("%s 必须是 base64 字符串或整数数组" % context)
+        out = bytearray()
+        for index, item in enumerate(value):
+            if isinstance(item, bool) or not isinstance(item, int) or not 0 <= item <= 255:
+                raise ScenarioValidationError("%s[%d] 必须是 0~255 整数" % (context, index))
+            out.append(item)
+        return bytes(out)
+    raise ScenarioValidationError("不支持的 proto 字段类型 %r（%s）" % (proto_type, context))
+
+
+def _encode_scenario_fields(message_name, data, path="data", ancestry=()):
+    schema = _schema()
+    if message_name not in schema:
+        raise ScenarioValidationError("未知消息类型 %r" % message_name)
+    if not isinstance(data, dict):
+        raise ScenarioValidationError("%s 必须是 JSON object" % path)
+    if message_name in ancestry:
+        raise ScenarioValidationError("嵌套消息存在循环: %s" % message_name)
+    fields = schema[message_name]
+    by_number = {number: (name, proto_type, repeated)
+                 for name, (number, proto_type, repeated) in fields.items()}
+    parts = []
+    for key, value in data.items():
+        if key in fields:
+            name = key
+        else:
+            try:
+                number = int(key)
+            except (TypeError, ValueError):
+                raise ScenarioValidationError(
+                    "%s 存在未知字段 %r（%s）" % (path, key, message_name))
+            if number not in by_number or str(number) != str(key):
+                raise ScenarioValidationError(
+                    "%s 存在未知字段号 %r（%s）" % (path, key, message_name))
+            name = by_number[number][0]
+        number, proto_type, repeated = fields[name]
+        context = "%s.%s" % (path, name)
+        if repeated and not isinstance(value, list):
+            raise ScenarioValidationError("%s 必须是数组" % context)
+        values = value if repeated else [value]
+        if proto_type in _schema():
+            for index, item in enumerate(values):
+                item_path = "%s[%d]" % (context, index) if repeated else context
+                payload = _encode_scenario_fields(
+                    proto_type, item, item_path, ancestry + (message_name,))
+                parts.append(pb_message(number, payload))
+            continue
+        encoded = []
+        for index, item in enumerate(values):
+            item_context = "%s[%d]" % (context, index) if repeated else context
+            item = _validate_scalar(item, proto_type, item_context)
+            if proto_type in ("string",):
+                encoded.append(pb_string(number, item))
+            elif proto_type == "bytes":
+                encoded.append(pb_bytes(number, item))
+            elif proto_type in ("float", "fixed32", "sfixed32"):
+                if proto_type == "float":
+                    encoded.append(pb_float(number, item))
+                else:
+                    encoded.append(_tag(number, 5) + struct.pack("<I", item))
+            elif proto_type == "double":
+                encoded.append(_tag(number, 1) + struct.pack("<d", item))
+            else:
+                encoded.append(pb_uint(number, item))
+        if repeated and proto_type not in ("string", "bytes"):
+            if proto_type in ("int32", "sint32", "int64", "sint64"):
+                parts.append(pb_packed_int32(number, values))
+            elif proto_type in ("float", "fixed32", "sfixed32", "double"):
+                # 本项目 repeated 字段均为整数；保留明确错误，避免错误 packed 编码。
+                raise ScenarioValidationError("%s 暂不支持 repeated %s" % (context, proto_type))
+            else:
+                parts.append(pb_packed_uint(number, values))
+        else:
+            parts.extend(encoded)
+    return _concat(*parts)
+
+
+def parse_scenario(document):
+    """校验已解析 JSON，返回按 at 稳定排序的 [(at, topic, payload), ...]。"""
+    schema = _schema()
+    if not isinstance(document, dict):
+        raise ScenarioValidationError("场景顶层必须是 JSON object")
+    if "steps" not in document:
+        raise ScenarioValidationError("场景缺少 steps")
+    steps = document["steps"]
+    if not isinstance(steps, list):
+        raise ScenarioValidationError("steps 必须是数组")
+    prepared = []
+    for index, step in enumerate(steps):
+        path = "steps[%d]" % index
+        if not isinstance(step, dict):
+            raise ScenarioValidationError("%s 必须是 object" % path)
+        for required in ("at", "topic", "data"):
+            if required not in step:
+                raise ScenarioValidationError("%s 缺少 %s" % (path, required))
+        at = step["at"]
+        if isinstance(at, bool) or not isinstance(at, (int, float)):
+            raise ScenarioValidationError("%s.at 必须是数字" % path)
+        at = float(at)
+        if not math.isfinite(at) or at < 0:
+            raise ScenarioValidationError("%s.at 必须是有限非负秒数" % path)
+        topic = step["topic"]
+        if not isinstance(topic, str) or topic not in schema or topic not in _SCENARIO_TOPICS:
+            raise ScenarioValidationError("%s.topic 未知或不是顶层消息: %r" % (path, topic))
+        payload = _encode_scenario_fields(topic, step["data"], path + ".data")
+        prepared.append((at, topic, payload))
+    prepared.sort(key=lambda item: item[0])
+    return prepared
+
+
+class ScenarioScript:
+    """已编码并校验的场景；repeat=0 表示无限循环。"""
+
+    def __init__(self, steps, repeat=1, speed=1.0):
+        if isinstance(repeat, bool) or not isinstance(repeat, int) or repeat < 0:
+            raise ScenarioValidationError("repeat 必须是 >=0 的整数")
+        if isinstance(speed, bool) or not isinstance(speed, (int, float)):
+            raise ScenarioValidationError("speed 必须是数字")
+        speed = float(speed)
+        if not math.isfinite(speed) or speed <= 0:
+            raise ScenarioValidationError("speed 必须是 >0 的有限数字")
+        self.steps = steps
+        self.repeat = repeat
+        self.speed = speed
+        self.duration = steps[-1][0] if steps else 0.0
+
+
+def load_scenario(path, repeat=1, speed=1.0):
+    """读取并完整校验场景；任何错误都在 broker 监听前抛出。"""
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            document = json.load(handle, object_pairs_hook=_reject_duplicate_json_keys,
+                                 parse_constant=_reject_json_constant)
+    except ScenarioValidationError:
+        raise
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ScenarioValidationError("无法读取场景 %s: %s" % (path, exc))
+    return ScenarioScript(parse_scenario(document), repeat=repeat, speed=speed)
+
+
+def validate_scenario(document):
+    """显式校验入口，返回编码后的步骤。"""
+    return parse_scenario(document)
+
+
+class ScenarioPlayer:
+    """独立线程按 at/speed 发布场景，不参与 MQTT accept/收包循环。"""
+
+    def __init__(self, broker, script):
+        self.broker = broker
+        self.script = script
+        self._stop = threading.Event()
+        self._thread = None
+        self.sent = 0
+
+    def start(self):
+        self._thread = threading.Thread(target=self.run, name="scenario-player", daemon=True)
+        self._thread.start()
+        return self
+
+    def run(self):
+        script = self.script
+        if not script.steps:
+            return
+        started = time.monotonic()
+        cycle = 0
+        while not self._stop.is_set() and (script.repeat == 0 or cycle < script.repeat):
+            cycle_start = started + cycle * script.duration / script.speed
+            for at, topic, payload in script.steps:
+                delay = cycle_start + at / script.speed - time.monotonic()
+                if delay > 0 and self._stop.wait(delay):
+                    return
+                if self._stop.is_set():
+                    return
+                self.broker.publish(topic, payload)
+                self.sent += 1
+            cycle += 1
+            if script.duration == 0 and script.repeat == 0:
+                if self._stop.wait(0.01):
+                    return
+        print("[scenario] 回放结束（已发送 %d 条）" % self.sent)
+
+    def stop(self):
+        self._stop.set()
+        if self._thread is not None and self._thread.is_alive():
+            self._thread.join(timeout=1.0)
+
+
+# ---------------------------------------------------------------------------
+# 抓包回放：读取 RoboGo 的 network_capture.bin（binary-v2），把 MQTT 下行
+# 按原始时间间隔重新发布到内置 broker。图传 UDP 分片不回放（体积大且与本工具无关）。
+# ---------------------------------------------------------------------------
+
+_CAPTURE_MAGIC = b"RBNCAP1\n"
+_CAPTURE_VERSION = 2
+_RECORD_MAGIC = b"REC2"
+_CAPTURE_TRANSPORT_MQTT = 1
+_CAPTURE_DIRECTION_RX = 1
+_CAPTURE_BODY_HEADER = struct.Struct("<QBBHHI")  # ts_us / transport / direction / ch / peer / payload
+
+
+def read_capture_mqtt(path):
+    """读取抓包文件，返回 (MQTT 下行记录列表, flags, 跳过条数)。
+
+    记录格式（小端）：[REC2][u32 body_size][u32 crc32][body]
+    body：[u64 ts_us][u8 transport][u8 direction][u16 channel_len][u16 peer_len]
+          [u32 payload_len][channel][peer][payload]
+    """
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read()
+    except OSError as exc:
+        raise ScenarioValidationError("无法读取抓包文件 %s: %s" % (path, exc))
+
+    if len(data) < 16 or data[:8] != _CAPTURE_MAGIC:
+        raise ScenarioValidationError("不是 network_capture 文件（文件头不匹配）")
+    version, flags = struct.unpack_from("<II", data, 8)
+    if version != _CAPTURE_VERSION:
+        raise ScenarioValidationError("不支持的抓包版本 %d（需要 %d）" % (version, _CAPTURE_VERSION))
+
+    offset = 16
+    records = []
+    skipped = 0
+    while offset < len(data):
+        if len(data) - offset < 12 or data[offset:offset + 4] != _RECORD_MAGIC:
+            raise ScenarioValidationError("抓包记录边界损坏（offset=%d）" % offset)
+        body_size, body_crc = struct.unpack_from("<II", data, offset + 4)
+        offset += 12
+        body = data[offset:offset + body_size]
+        if len(body) != body_size:
+            raise ScenarioValidationError("抓包记录被截断（offset=%d）" % offset)
+        offset += body_size
+        if (binascii.crc32(body) & 0xFFFFFFFF) != body_crc:
+            skipped += 1
+            continue
+        if body_size < _CAPTURE_BODY_HEADER.size:
+            skipped += 1
+            continue
+        (timestamp_us, transport, direction, channel_len, peer_len,
+         payload_len) = _CAPTURE_BODY_HEADER.unpack_from(body, 0)
+        pos = _CAPTURE_BODY_HEADER.size
+        if pos + channel_len + peer_len + payload_len > len(body):
+            skipped += 1
+            continue
+        channel = body[pos:pos + channel_len].decode("utf-8", "replace")
+        pos += channel_len + peer_len
+        payload = body[pos:pos + payload_len]
+        if transport == _CAPTURE_TRANSPORT_MQTT and direction == _CAPTURE_DIRECTION_RX and payload:
+            records.append((timestamp_us, channel, payload))
+
+    # 抓包是单调时钟？不是：timestamp_us 来自 system_clock，理论上可能回拨；
+    # 回放前按时间戳稳定排序，配合“间隔为负则立即发送”保证不卡死。
+    records.sort(key=lambda item: item[0])
+    return records, flags, skipped
+
+
+class CaptureReplay:
+    """独立线程按抓包时间间隔发布 MQTT 下行；repeat=0 表示无限循环。"""
+
+    def __init__(self, broker, records, speed=1.0, repeat=1):
+        if isinstance(repeat, bool) or not isinstance(repeat, int) or repeat < 0:
+            raise ScenarioValidationError("replay-repeat 必须是 >=0 的整数")
+        if isinstance(speed, bool) or not isinstance(speed, (int, float)):
+            raise ScenarioValidationError("replay-speed 必须是数字")
+        speed = float(speed)
+        if not math.isfinite(speed) or speed <= 0:
+            raise ScenarioValidationError("replay-speed 必须是 >0 的有限数字")
+        self.broker = broker
+        # 再排一次序：CaptureReplay 也可能被测试/其它工具直接构造，不能依赖调用方顺序。
+        self.records = sorted(records, key=lambda item: item[0])
+        self.speed = speed
+        self.repeat = repeat
+        self.duration = ((self.records[-1][0] - self.records[0][0]) / 1_000_000.0
+                         if self.records else 0.0)
+        self.sent = 0
+        self._stop = threading.Event()
+        self._thread = None
+
+    def start(self):
+        self._thread = threading.Thread(target=self.run, name="capture-replay", daemon=True)
+        self._thread.start()
+        return self
+
+    def run(self):
+        if not self.records:
+            return
+        base_ts = self.records[0][0]
+        started = time.monotonic()
+        cycle = 0
+        while not self._stop.is_set() and (self.repeat == 0 or cycle < self.repeat):
+            cycle_start = started + cycle * self.duration / self.speed
+            for timestamp_us, topic, payload in self.records:
+                delay = (cycle_start + (timestamp_us - base_ts) / 1_000_000.0 / self.speed
+                         - time.monotonic())
+                if delay > 0 and self._stop.wait(delay):
+                    return
+                if self._stop.is_set():
+                    return
+                self.broker.publish(topic, payload)
+                self.sent += 1
+            cycle += 1
+            if self.duration == 0 and self.repeat == 0:
+                if self._stop.wait(0.01):
+                    return
+        print("[replay] 回放结束（已发送 %d 条）" % self.sent)
+
+    def stop(self):
+        self._stop.set()
+        if self._thread is not None and self._thread.is_alive():
+            self._thread.join(timeout=1.0)
+
+
+def _replay_control_loop(replay):
+    """回放模式的主线程：交互终端按 q 退出；非交互（CI/重定向）则等待线程结束。"""
+    print("[replay] 回放中……按 q 退出")
+    try:
+        if not sys.stdin.isatty():
+            while replay._thread is not None and replay._thread.is_alive():
+                time.sleep(0.2)
+            return
+        while replay._thread is not None and replay._thread.is_alive():
+            line = sys.stdin.readline()
+            if line.strip().lower() in ("q", "quit", "exit"):
+                return
+    except (KeyboardInterrupt, EOFError):
+        pass
 
 
 # ---------------------------------------------------------------------------
@@ -860,8 +1340,12 @@ class MiniBroker:
         self.host = host
         self.port = port
         self._clients = []          # 所有已连接客户端 socket
+        self._client_info = {}      # socket -> {addr, client_id, subscriptions, send_lock}
         self._lock = threading.Lock()
         self._stop = threading.Event()
+        self._ready = threading.Event()
+        self._server = None
+        self._bind_error = None
         # 上行指令回调：收到客户端 PUBLISH 时调用 on_uplink(topic, payload)。
         # 由外层的 Scenario.handle_uplink 实现"裁判系统响应指令"的闭环。
         self.on_uplink = on_uplink
@@ -890,18 +1374,64 @@ class MiniBroker:
         packet = b"\x30" + _encode_remaining_length(len(body)) + body
         with self._lock:
             clients = list(self._clients)
+            infos = {client: self._client_info.get(client) for client in clients}
         for client in clients:
+            # 保持原 mock 行为：向所有连接推送。订阅列表用于日志/状态展示，
+            # 不在此引入过滤，以免已有“先收后订阅”的联调脚本行为变化。
             try:
-                client.sendall(packet)
+                self._send_locked(client, packet, infos.get(client))
             except OSError:
                 self._drop(client)
 
-    def stop(self):
-        """@brief 停止 broker 并关闭所有连接。
+    @staticmethod
+    def _send_locked(client, packet, info=None):
+        send_lock = (info or {}).get("send_lock")
+        if send_lock is None:
+            client.sendall(packet)
+        else:
+            with send_lock:
+                client.sendall(packet)
 
-        @note 实现要点：`self._stop.set()`。
-        """
+    @staticmethod
+    def _topic_matches(topic: str, topic_filter: str) -> bool:
+        """最小 MQTT +/# 通配匹配；普通 topic 精确比较。"""
+        levels = topic.split("/")
+        filters = topic_filter.split("/")
+        for index, pattern in enumerate(filters):
+            if pattern == "#":
+                return index == len(filters) - 1
+            if index >= len(levels):
+                return False
+            if pattern != "+" and pattern != levels[index]:
+                return False
+        return len(levels) == len(filters)
+
+    def client_snapshot(self):
+        """返回当前客户端身份、地址与订阅的可打印快照。"""
+        with self._lock:
+            return [{"client_id": info.get("client_id"),
+                     "address": info.get("address"),
+                     "subscriptions": [dict(item) for item in info.get("subscriptions", [])]}
+                    for info in self._client_info.values()]
+
+    def wait_ready(self, timeout=3.0):
+        """等待监听 socket 完成 bind/listen；返回是否成功。"""
+        self._ready.wait(timeout)
+        return self._bind_error is None and self._ready.is_set()
+
+    def stop(self):
+        """停止 accept 线程并关闭监听端及所有客户端连接。"""
         self._stop.set()
+        server = self._server
+        if server is not None:
+            try:
+                server.close()
+            except OSError:
+                pass
+        with self._lock:
+            clients = list(self._clients)
+        for client in clients:
+            self._drop(client)
 
     # ---- 内部实现 ----
 
@@ -914,6 +1444,11 @@ class MiniBroker:
         with self._lock:
             if client in self._clients:
                 self._clients.remove(client)
+            info = self._client_info.pop(client, None)
+        if info is not None:
+            print("[broker] 断开 clientID=%s addr=%s:%s"
+                  % (info.get("client_id") or "<unknown>",
+                     info["address"][0], info["address"][1]))
         try:
             client.close()
         except OSError:
@@ -931,24 +1466,39 @@ class MiniBroker:
             server.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         else:
             server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self._server = server
         try:
             server.bind((self.host, self.port))
+            server.listen(8)
         except OSError as exc:
+            self._bind_error = exc
+            self._ready.set()
             print(f"[broker] 端口 {self.host}:{self.port} 绑定失败（{exc}）。"
                   f"可能已有另一个 mock 在跑，请先结束它。")
-            raise
-        server.listen(4)
+            server.close()
+            return
+        if self.port == 0:
+            self.port = server.getsockname()[1]
+        self._ready.set()
         print(f"[broker] 监听 {self.host}:{self.port}，等 RoboGo 连接……")
         while not self._stop.is_set():
             try:
                 client, addr = server.accept()
             except OSError:
                 break
-            print(f"[broker] 客户端接入 {addr[0]}:{addr[1]}")
+            print(f"[broker] TCP 接入 {addr[0]}:{addr[1]}（等待 CONNECT）")
+            client.settimeout(10.0)
             with self._lock:
                 self._clients.append(client)
+                self._client_info[client] = {
+                    "address": addr, "client_id": None, "subscriptions": [],
+                    "send_lock": threading.Lock(),
+                }
             threading.Thread(target=self._serve, args=(client,), daemon=True).start()
-        server.close()
+        try:
+            server.close()
+        except OSError:
+            pass
 
     def _serve(self, client: socket.socket):
         """@brief 处理单个客户端的控制包，直到断开。
@@ -957,6 +1507,8 @@ class MiniBroker:
         @note 编码/解析调用链：_encode_remaining_length / _read_exact / _read_remaining_length。
         @note 按固定头首字节区分 CONNECT / SUBSCRIBE / PUBLISH / PINGREQ / DISCONNECT；收到 PUBLISH 时回调 on_uplink 让 Scenario 改比赛状态。
         """
+        with self._lock:
+            info = self._client_info.get(client)
         try:
             while not self._stop.is_set():
                 header = _read_exact(client, 1)[0]
@@ -964,22 +1516,59 @@ class MiniBroker:
                 length = _read_remaining_length(client)
                 body = _read_exact(client, length) if length else b""
                 if packet_type == 1:      # CONNECT
-                    client.sendall(b"\x20\x02\x00\x00")   # CONNACK 接受
-                    print("[broker] CONNECT -> CONNACK")
+                    client_id = ""
+                    try:
+                        if len(body) >= 2:
+                            protocol_len = struct.unpack(">H", body[:2])[0]
+                            payload_pos = 2 + protocol_len + 4
+                            cid_len = struct.unpack(">H", body[payload_pos:payload_pos + 2])[0]
+                            client_id = body[payload_pos + 2:payload_pos + 2 + cid_len].decode(
+                                "utf-8", "replace")
+                    except (struct.error, UnicodeError):
+                        client_id = "<malformed>"
+                    with self._lock:
+                        info = self._client_info.get(client)
+                        if info is not None:
+                            info["client_id"] = client_id
+                    self._send_locked(client, b"\x20\x02\x00\x00", info)   # CONNACK 接受
+                    client.settimeout(None)
+                    print("[broker] CONNECT clientID=%s -> CONNACK" % (client_id or "<empty>"))
                 elif packet_type == 8:    # SUBSCRIBE
                     packet_id = body[:2]
                     filters = []
+                    subscriptions = []
                     pos = 2
-                    while pos < len(body):
+                    while pos + 3 <= len(body):
                         topic_len = struct.unpack(">H", body[pos:pos + 2])[0]
                         pos += 2
-                        filters.append(body[pos:pos + topic_len].decode("utf-8", "replace"))
+                        if pos + topic_len + 1 > len(body):
+                            raise ValueError("SUBSCRIBE topic/QoS 被截断")
+                        topic_filter = body[pos:pos + topic_len].decode("utf-8", "replace")
+                        qos = body[pos + topic_len] & 0x03
+                        filters.append(topic_filter)
+                        subscriptions.append({"filter": topic_filter, "qos": qos})
                         pos += topic_len + 1   # 跳过 topic 与 QoS 字节
-                    suback = b"\x90" + _encode_remaining_length(2 + len(filters)) + packet_id + bytes(len(filters))
-                    client.sendall(suback)    # SUBACK 全部授予 QoS0
-                    print(f"[broker] SUBSCRIBE {len(filters)} 个主题 -> SUBACK")
+                    with self._lock:
+                        info = self._client_info.get(client)
+                        if info is not None:
+                            known = {item["filter"]: item for item in info["subscriptions"]}
+                            for item in subscriptions:
+                                known[item["filter"]] = item
+                            info["subscriptions"] = list(known.values())
+                            client_id = info.get("client_id")
+                        else:
+                            client_id = None
+                    for item in subscriptions:
+                        print("[broker] SUBSCRIBE clientID=%s topic=%s QoS=%d"
+                              % (client_id or "<unknown>", item["filter"], item["qos"]))
+                    # 按请求 QoS 授予（本 broker 最多支持 QoS1）；真实 broker 也是逐项返回 granted QoS。
+                    granted = bytes(min(item["qos"], 1) for item in subscriptions)
+                    suback = b"\x90" + _encode_remaining_length(2 + len(filters)) + packet_id + granted
+                    self._send_locked(client, suback, info)    # SUBACK 逐项回显授予的 QoS
+                    print("[broker] SUBSCRIBE clientID=%s 共 %d 项 -> SUBACK(granted=%s)"
+                          % (client_id or "<unknown>", len(filters), list(granted)))
                 elif packet_type == 12:   # PINGREQ
-                    client.sendall(b"\xd0\x00")
+                    self._send_locked(client, b"\xd0\x00", info)
                 elif packet_type == 3:    # 客户端上行 PUBLISH（9 类控制指令）
                     qos = (header >> 1) & 0x03
                     if len(body) >= 2:
@@ -989,7 +1578,7 @@ class MiniBroker:
                         if qos == 1 and len(body) >= pos + 2:
                             packet_id = body[pos:pos + 2]
                             pos += 2
-                            client.sendall(b"\x40\x02" + packet_id)   # PUBACK
+                            self._send_locked(client, b"\x40\x02" + packet_id, info)   # PUBACK
                         payload = body[pos:]
                         if self.on_uplink is not None and payload:
                             try:
@@ -1734,6 +2323,14 @@ class Scenario:
               (sim["assembly"]["active"], sim["core_state"], sim["sentry"]["posture"],
                sim["dart"]["open"], sim["rune"]["status"]))
         print("  上行指令累计=%s 条" % len(sim["uplink_log"]))
+        clients = self.broker.client_snapshot()
+        if clients:
+            for client in clients:
+                subs = ", ".join("%s(QoS%d)" % (item["filter"], item["qos"])
+                                 for item in client["subscriptions"]) or "尚未订阅"
+                print("  客户端 %s @%s:%s -> %s"
+                      % (client["client_id"] or "<unknown>", client["address"][0],
+                         client["address"][1], subs))
 
     def show_uplink_log(self):
         """@brief 打印最近收到的上行指令。
@@ -1862,7 +2459,10 @@ def _selftest(host: str, port: int) -> int:
     """
     broker = MiniBroker(host, port)
     broker.start()
-    time.sleep(0.3)
+    if not broker.wait_ready():
+        print("[selftest] broker 监听失败")
+        return 1
+    port = broker.port
 
     received = []
     try:
@@ -1988,22 +2588,94 @@ def main() -> int:
     parser.add_argument("--selftest", action="store_true", help="只做 broker 自检，不进入模拟循环")
     parser.add_argument("--no-custom-byte", action="store_true",
                         help="关闭 50Hz 的 CustomByteBlock（调试视频解码时可减少干扰）")
+    parser.add_argument("--scenario", metavar="FILE",
+                        help="加载 JSON 场景 {\"steps\":[{\"at\":秒,\"topic\":消息名,\"data\":{字段名:值}}]}；"
+                             "字段名和编号以 proto/messages.proto 为准，加载时完整校验")
+    parser.add_argument("--repeat", type=int, default=1, metavar="N",
+                        help="场景重复次数，默认 1；0 表示无限循环（仅在 --scenario 时有效）")
+    parser.add_argument("--speed", type=float, default=1.0, metavar="X",
+                        help="场景播放倍速，默认 1.0；实际等待时间为 at/X（仅在 --scenario 时有效）")
+    parser.add_argument("--replay", metavar="FILE",
+                        help="回放 network_capture.bin 中的 MQTT 下行（不启动模拟数据，不处理上行）")
+    parser.add_argument("--replay-speed", type=float, default=1.0, metavar="X",
+                        help="抓包回放倍速，默认 1.0；2 表示两倍速")
+    parser.add_argument("--replay-repeat", type=int, default=1, metavar="N",
+                        help="抓包回放重复次数，默认 1；0 表示无限循环")
     args = parser.parse_args()
+
+    script = None
+    if args.scenario:
+        try:
+            script = load_scenario(args.scenario, repeat=args.repeat, speed=args.speed)
+        except ScenarioValidationError as exc:
+            print("[scenario] 非法场景：%s" % exc, file=sys.stderr)
+            return 2
+        print("[scenario] 已加载 %s：%d 步，repeat=%d%s，speed=%g，时长 %.3fs"
+              % (args.scenario, len(script.steps), script.repeat,
+                 "（无限）" if script.repeat == 0 else "", script.speed, script.duration))
+    elif (args.repeat != 1 or args.speed != 1.0) and not args.scenario:
+        parser.error("--repeat/--speed 需要与 --scenario 一起使用")
+    if args.scenario and args.replay:
+        parser.error("--scenario 与 --replay 不能同时使用")
 
     if args.selftest:
         return _selftest(args.host, args.port)
 
     broker = MiniBroker(args.host, args.port)
-    scenario = Scenario(broker, args.robot_id, send_custom_byte=not args.no_custom_byte)
-    broker.on_uplink = scenario.handle_uplink     # 裁判系统响应上行指令的闭环入口
+    if args.replay:
+        try:
+            records, flags, skipped = read_capture_mqtt(args.replay)
+        except ScenarioValidationError as exc:
+            print("[replay] 无法回放：%s" % exc, file=sys.stderr)
+            return 2
+        if not records:
+            print("[replay] 抓包里没有可回放的 MQTT 下行记录", file=sys.stderr)
+            return 2
+        replay = CaptureReplay(broker, records, speed=args.replay_speed,
+                               repeat=args.replay_repeat)
+        print("[replay] 已加载 %s：MQTT 下行 %d 条，时长 %.3fs，speed=%g，repeat=%d%s，"
+              "flags=%d，跳过损坏 %d 条（UDP 图传分片不回放）"
+              % (args.replay, len(records), replay.duration, replay.speed, replay.repeat,
+                 "（无限）" if replay.repeat == 0 else "", flags, skipped))
+    else:
+        replay = None
+
+    scenario = None
+    if replay is None:
+        scenario = Scenario(broker, args.robot_id, send_custom_byte=not args.no_custom_byte)
+        broker.on_uplink = scenario.handle_uplink  # 裁判系统响应上行指令的闭环入口
     broker.start()
-    threading.Thread(target=scenario.run, daemon=True).start()
+    if not broker.wait_ready():
+        return 1
+    player = ScenarioPlayer(broker, script).start() if script is not None else None
+    if replay is not None:
+        # 回放是一次性的：先等客户端连上再发，否则整套数据会发在空气里。
+        # 最多等 10s，超时仍开始（便于无客户端的离线验证）。
+        waited = 0.0
+        while not broker.client_snapshot() and waited < 10.0:
+            time.sleep(0.1)
+            waited += 0.1
+        if broker.client_snapshot():
+            print("[replay] 客户端已连接，开始按抓包时间线回放")
+        else:
+            print("[replay] 10s 内无客户端连接，仍开始回放（本次可能没有接收者）")
+        replay.start()
+    else:
+        threading.Thread(target=scenario.run, daemon=True).start()
     try:
-        _keyboard_loop(scenario)
+        if replay is not None:
+            _replay_control_loop(replay)
+        else:
+            _keyboard_loop(scenario)
     except KeyboardInterrupt:
         pass
     finally:
-        scenario.stop()
+        if player is not None:
+            player.stop()
+        if replay is not None:
+            replay.stop()
+        if scenario is not None:
+            scenario.stop()
         broker.stop()
     return 0
 

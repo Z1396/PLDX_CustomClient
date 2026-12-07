@@ -1,11 +1,10 @@
 // logging.cpp：日志模块实现——spdlog 初始化与关闭、日志目录与会话 ID 管理，以及网络报文按自定义二进制格式的抓取与落盘。
-// [pch-split] 本模块显式依赖（原由全局 pch.h 隐式提供）
+// [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include <readerwriterqueue.h>
 // [/pch-split]
-#include "logging.h"  // 本编译单元的主头文件(声明 initialize/shutdown 等)
+#include "logging.hpp"  // 本编译单元的主头文件(声明 initialize/shutdown 等)
 #include "embedded_messages_proto.h"  // 内嵌的 messages.proto 原始文本(用于落盘保存)
-#include "network_capture_format.h"  // 抓包标志位与 BuildNetworkCaptureFlags
-
+#include "network_capture_format.hpp"  // 抓包标志位与 BuildNetworkCaptureFlags
 namespace RoboGo::logging {  // 进入日志命名空间
 
 // 匿名命名空间：日志模块内部实现细节（抓包线程、队列、编解码与写入），不对外暴露

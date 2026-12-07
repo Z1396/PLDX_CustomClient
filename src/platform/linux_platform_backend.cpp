@@ -2,7 +2,7 @@
 // 实现纹理上传(Vulkan)、交换链重建、游戏输入捕获切换等，对外行为与 Windows 后端保持一致。
 #ifndef _WIN32
 
-// [pch-split] 本模块显式依赖（原由全局 pch.h 隐式提供）
+// [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include "imgui.h"
 #ifndef _WIN32
 #ifndef GLFW_INCLUDE_VULKAN
@@ -13,11 +13,9 @@
 #include "imgui_impl_vulkan.h"
 #endif
 // [/pch-split]
-#include "platform/platform_backend.h"  // 包含平台后端抽象接口声明（PlatformBackend 基类、TextureView、TextureSlot 等）
-
-#include "app/imgui_setup.h"  // 包含 ImGui 通用初始化与字体加载函数声明
-#include "logging/logging.h"  // 包含 spdlog 日志宏，用于输出运行期诊断信息
-
+#include "platform/platform_backend.hpp"  // 包含平台后端抽象接口声明（PlatformBackend 基类、TextureView、TextureSlot 等）
+#include "app/imgui_setup.hpp"  // 包含 ImGui 通用初始化与字体加载函数声明
+#include "logging/logging.hpp"  // 包含 spdlog 日志宏，用于输出运行期诊断信息
 // 在调试版本中开启 Vulkan 调试报告（用于捕获验证层告警/错误）。
 #ifdef _DEBUG
 #define APP_USE_VULKAN_DEBUG_REPORT  // 调试构建下定义该宏，开启 Vulkan 调试报告

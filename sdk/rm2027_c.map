@@ -1,0 +1,8 @@
+/* 只导出 C ABI 的 rm_* 函数；protobuf/absl/Boost 等静态依赖保持隐藏。 */
+{
+  global:
+    rm_client_*;
+    rm_video_*;
+  local:
+    *;
+};

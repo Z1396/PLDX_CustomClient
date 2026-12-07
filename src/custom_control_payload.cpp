@@ -1,10 +1,9 @@
 // 自定义控制载荷实现：将敌情打包成固定布局二进制载荷，同时控制MQTT上报发布节奏
-// [pch-split] 本模块显式依赖（原由全局 pch.h 隐式提供）
+// [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include <google/protobuf/message.h>
 #include <messages.pb.h>
 // [/pch-split]
-#include "custom_control_payload.h"  // 本模块头文件：载荷布局常量与函数声明
-
+#include "custom_control_payload.hpp"  // 本模块头文件：载荷布局常量与函数声明
 /**
  * @brief 组装 13 字节自定义控制载荷：5 个 uint16 小端血量槽 + 2 字节保留 + 1 字节调试计数。
  * @param enemy_health 定长 span，编译期保证正好 5 个血量槽，无需运行时长度检查。
@@ -41,7 +40,7 @@ std::array<uint8_t, kCustomControlPayloadSize> BuildCustomControlPayload(  // �
  * @param last_publish_time 上次发布时刻，nullopt 表示从未发布。
  * @param now 当前 steady_clock 时刻，不受系统时间回拨影响。
  * @return true 表示应当立即发布；false 表示本轮跳过。
- * @note 间隔取 kCustomControlPublishInterval = 100ms（10Hz），常量见 custom_control_payload.h:18；
+ * @note 间隔取 kCustomControlPublishInterval = 100ms（10Hz），常量见 custom_control_payload.hpp:18；
  *       旧注释曾误写「比如 200ms」，此处按常量更正。
  * @note 由 PublishCustomControlIfDue() 每帧调用；只有序列化成功才更新时间戳，
  *       因此失败时下一帧会重试，不会永久卡住。

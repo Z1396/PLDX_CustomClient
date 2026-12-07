@@ -1,50 +1,65 @@
-// perf_stats.cpp：性能指标的原子存储与平滑实现。
-#include "perf_stats.h"
-
+// perf_stats.cpp：性能指标的原子存储、视频累计计数与 UI 线程滑动窗口快照。
+#include "perf_stats.hpp"
 #include <algorithm>
+#include <array>
+#include <bit>
 
 namespace RoboGo::app::perf {
 
-namespace {  // 内部状态：全部原子，跨线程读写无需加锁
+namespace {
 
-// 指数滑动平均系数：0.15 约等于"最近 6~7 次采样的加权平均"，
-// 既能压掉单帧抖动，又能在 100ms 内跟上阶跃变化（比如分辨率切换）。
 constexpr double kSmoothing = 0.15;
+using Counter = video::VideoCounter;
+constexpr std::size_t kCounterCount = static_cast<std::size_t>(Counter::Count);
 
-std::atomic<double> g_decode_ms{0.0};       // 解码耗时
-std::atomic<double> g_convert_ms{0.0};      // YUV->RGBA 耗时
-std::atomic<double> g_upload_ms{0.0};       // 纹理上传耗时
-std::atomic<double> g_ui_ms{0.0};           // 界面构建耗时
-std::atomic<double> g_frame_ms{0.0};        // 整帧耗时
-std::atomic<int> g_udp_queue{0};            // UDP 队列深度
-std::atomic<uint64_t> g_dropped{0};         // 累计丢帧
-std::atomic<bool> g_visible{false};         // 面板可见性
-std::atomic<int> g_video_width{0};          // 图传帧宽度
-std::atomic<int> g_video_height{0};         // 图传帧高度
+std::atomic<double> g_decode_ms{0.0};
+std::atomic<double> g_convert_ms{0.0};
+std::atomic<double> g_upload_ms{0.0};
+std::atomic<double> g_ui_ms{0.0};
+std::atomic<double> g_frame_ms{0.0};
+std::atomic<int> g_udp_queue{0};
+std::atomic<uint64_t> g_dropped{0};
+std::atomic<bool> g_visible{false};
+std::atomic<int> g_video_width{0};
+std::atomic<int> g_video_height{0};
 
-/**
- * @brief 把一个新采样值按滑动平均并入原子变量。
- * @note 说明：先用 relaxed 读旧值做平均，再存回；这是单写多读的统计量，允许极小概率的竞态。
- */
+std::array<std::atomic<std::uint64_t>, kCounterCount> g_video_counters{};
+std::atomic<std::int64_t> g_decode_age_us{-1};
+std::atomic<std::int64_t> g_display_age_us{-1};
+std::atomic<int> g_codec{static_cast<int>(video::VideoCodec::Unknown)};
+std::atomic<int> g_codec_mode{static_cast<int>(video::CodecMode::Hevc)};
+std::atomic<bool> g_decoder_available{false};
+std::atomic<bool> g_waiting_keyframe{true};
+
+video::SlidingRate g_packet_rate;
+video::SlidingRate g_byte_rate;
+video::SlidingRate g_complete_rate;
+video::SlidingRate g_decode_rate;
+video::SlidingRate g_display_rate;
+
+constexpr int kDropWindowSeconds = 10;
+std::array<std::uint32_t, kDropWindowSeconds> g_drop_ring{};
+int g_drop_ring_index = 0;
+std::uint64_t g_drop_last_total = 0;
+std::chrono::steady_clock::time_point g_drop_last_sample{};
+
 void Blend(std::atomic<double> &target, const double sample) {
-    if (sample < 0.0) {  // 非法采样（时钟异常）
-        return;  // 直接丢弃
-    }
-    const double previous = target.load(std::memory_order_relaxed);  // 读旧平均值
-    const double blended = previous <= 0.0  // 首个采样
-                           ? sample  // 直接采用，避免从 0 缓慢爬升
-                           : previous * (1.0 - kSmoothing) + sample * kSmoothing;  // 否则做指数平滑
-    target.store(blended, std::memory_order_relaxed);  // 写回
+    if (sample < 0.0) return;
+    const double previous = target.load(std::memory_order_relaxed);
+    const double blended = previous <= 0.0 ? sample
+                                           : previous * (1.0 - kSmoothing) + sample * kSmoothing;
+    target.store(blended, std::memory_order_relaxed);
 }
 
-// 最近丢帧统计：按秒分桶，只保留最近 10 秒。
-// 为什么要有这个：累计丢帧数只增不减，看久了会误以为"一直在丢、延迟一直在涨"。
-// 真正要判断的是"现在还在不在丢"，所以额外维护一个滑动窗口。
-constexpr int kDropWindowSeconds = 10;
-std::array<std::uint32_t, kDropWindowSeconds> g_drop_ring{};   // 每秒一个桶，记录该秒的丢帧数
-int g_drop_ring_index = 0;                                     // 当前写入哪个桶
-std::uint64_t g_drop_last_total = 0;                           // 上次采样时的累计值
-std::chrono::steady_clock::time_point g_drop_last_sample{};     // 上次采样时刻
+std::uint64_t CounterValue(const Counter counter) {
+    return g_video_counters[static_cast<std::size_t>(counter)].load(std::memory_order_relaxed);
+}
+
+std::int64_t ElapsedMicros(const std::chrono::steady_clock::time_point start,
+                           const std::chrono::steady_clock::time_point end) {
+    if (start.time_since_epoch().count() == 0 || end <= start) return 0;
+    return std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
+}
 
 }  // namespace
 
@@ -54,94 +69,137 @@ void RecordUpload(const double milliseconds) { Blend(g_upload_ms, milliseconds);
 void RecordUi(const double milliseconds) { Blend(g_ui_ms, milliseconds); }
 void RecordFrame(const double milliseconds) { Blend(g_frame_ms, milliseconds); }
 
-/**
- * @brief 更新性能统计原子量
- * @note 所有指标存在原子量里，跨线程读写无需加锁；耗时类指标走指数滑动平均（kSmoothing=0.15）。
- * @note 性能浮层由 F12 唤出，统计口径见 app/perf_stats.h 的 Metrics。
- */
 void RecordVideoSize(const int width, const int height) {
     g_video_width.store(width, std::memory_order_relaxed);
     g_video_height.store(height, std::memory_order_relaxed);
 }
 
-/**
- * @brief 更新性能统计原子量
- * @note 所有指标存在原子量里，跨线程读写无需加锁；耗时类指标走指数滑动平均（kSmoothing=0.15）。
- * @note 性能浮层由 F12 唤出，统计口径见 app/perf_stats.h 的 Metrics。
- */
 void RecordQueues(const int udp_queue_depth) {
-    g_udp_queue.store(udp_queue_depth, std::memory_order_relaxed);  // 队列深度只关心瞬时值，不做平滑
+    g_udp_queue.store(udp_queue_depth, std::memory_order_relaxed);
 
-    // 每秒采样一次累计丢帧，折算成"该秒丢了几帧"写进滑动窗口。
-    // 这里由 UI 线程每帧调用一次，天然串行，不需要加锁。
     const auto now = std::chrono::steady_clock::now();
-    if (g_drop_last_sample.time_since_epoch().count() == 0) {  // 首次调用
-        g_drop_last_sample = now;                              // 记录基准时刻
-        g_drop_last_total = g_dropped.load(std::memory_order_relaxed);  // 记录基准累计值
-        return;                                                // 本轮没有可统计的区间
+    if (g_drop_last_sample.time_since_epoch().count() == 0) {
+        g_drop_last_sample = now;
+        g_drop_last_total = g_dropped.load(std::memory_order_relaxed);
+        return;
     }
-    const std::chrono::duration<double> elapsed = now - g_drop_last_sample;  // 距上次采样多久
-    if (elapsed.count() < 1.0) {  // 不到 1 秒
-        return;  // 继续累积
-    }
-    const std::uint64_t total = g_dropped.load(std::memory_order_relaxed);  // 当前累计值
-    const std::uint64_t delta = total - g_drop_last_total;                  // 这段区间内丢了多少
-    const double seconds = std::max(elapsed.count(), 0.001);                // 防止除零
-    // 折算到"每秒"，这样即使某一帧卡了很久、区间超过 1 秒，统计也不会失真。
+    const std::chrono::duration<double> elapsed = now - g_drop_last_sample;
+    if (elapsed.count() < 1.0) return;
+    const std::uint64_t total = g_dropped.load(std::memory_order_relaxed);
+    const std::uint64_t delta = total - g_drop_last_total;
+    const double seconds = std::max(elapsed.count(), 0.001);
     g_drop_ring[g_drop_ring_index] = static_cast<std::uint32_t>(delta / seconds);
-    g_drop_ring_index = (g_drop_ring_index + 1) % kDropWindowSeconds;       // 环形推进
-    g_drop_last_total = total;                                              // 更新基准
-    g_drop_last_sample = now;                                               // 更新时刻
+    g_drop_ring_index = (g_drop_ring_index + 1) % kDropWindowSeconds;
+    g_drop_last_total = total;
+    g_drop_last_sample = now;
 }
 
-void AddDroppedFrame() { g_dropped.fetch_add(1, std::memory_order_relaxed); }  // 递增计数即可，读取端只看总量
+void AddDroppedFrame() { g_dropped.fetch_add(1, std::memory_order_relaxed); }
 
-/**
- * @brief 更新性能统计原子量
- * @note 所有指标存在原子量里，跨线程读写无需加锁；耗时类指标走指数滑动平均（kSmoothing=0.15）。
- * @note 性能浮层由 F12 唤出，统计口径见 app/perf_stats.h 的 Metrics。
- */
+void AddVideoCounter(const Counter counter, const std::uint64_t delta) {
+    const auto index = static_cast<std::size_t>(counter);
+    if (index < kCounterCount && delta != 0) {
+        g_video_counters[index].fetch_add(delta, std::memory_order_relaxed);
+    }
+}
+
+std::uint64_t GetVideoCounter(const Counter counter) {
+    const auto index = static_cast<std::size_t>(counter);
+    return index < kCounterCount ? CounterValue(counter) : 0;
+}
+
+void RecordDecodedFrame(const std::chrono::steady_clock::time_point reassembled_at) {
+    AddVideoCounter(Counter::DecodedFrames);
+    g_decode_age_us.store(ElapsedMicros(reassembled_at, std::chrono::steady_clock::now()),
+                          std::memory_order_relaxed);
+}
+
+void RecordDisplayedFrame(const std::chrono::steady_clock::time_point reassembled_at) {
+    AddVideoCounter(Counter::DisplayedFrames);
+    g_display_age_us.store(ElapsedMicros(reassembled_at, std::chrono::steady_clock::now()),
+                           std::memory_order_relaxed);
+}
+
+void RecordPipelineState(const video::VideoCodec codec, const video::CodecMode mode,
+                         const bool available, const bool waiting_keyframe) {
+    g_codec.store(static_cast<int>(codec), std::memory_order_relaxed);
+    g_codec_mode.store(static_cast<int>(mode), std::memory_order_relaxed);
+    g_decoder_available.store(available, std::memory_order_relaxed);
+    g_waiting_keyframe.store(waiting_keyframe, std::memory_order_relaxed);
+}
+
 void ToggleVisible() {
-    g_visible.store(!g_visible.load(std::memory_order_relaxed), std::memory_order_relaxed);  // 翻转显示状态
+    g_visible.store(!g_visible.load(std::memory_order_relaxed), std::memory_order_relaxed);
 }
 
 bool IsVisible() { return g_visible.load(std::memory_order_relaxed); }
 
-/**
- * @brief 更新性能统计原子量
- * @note 所有指标存在原子量里，跨线程读写无需加锁；耗时类指标走指数滑动平均（kSmoothing=0.15）。
- * @note 性能浮层由 F12 唤出，统计口径见 app/perf_stats.h 的 Metrics。
- */
-Metrics Snapshot() {
-    Metrics metrics;  // 组装快照
-    metrics.decode_ms = g_decode_ms.load(std::memory_order_relaxed);
-    metrics.convert_ms = g_convert_ms.load(std::memory_order_relaxed);
-    metrics.upload_ms = g_upload_ms.load(std::memory_order_relaxed);
-    metrics.ui_ms = g_ui_ms.load(std::memory_order_relaxed);
-    metrics.frame_ms = g_frame_ms.load(std::memory_order_relaxed);
-    metrics.udp_queue = g_udp_queue.load(std::memory_order_relaxed);
-    metrics.dropped_frames = g_dropped.load(std::memory_order_relaxed);
-    std::uint32_t recent = 0;  // 最近 10 秒丢帧合计
-    for (const std::uint32_t bucket: g_drop_ring) {  // 遍历所有秒桶
-        recent += bucket;  // 累加
-    }
-    metrics.recent_drops = static_cast<int>(recent);  // 写入快照
-    metrics.video_width = g_video_width.load(std::memory_order_relaxed);
-    metrics.video_height = g_video_height.load(std::memory_order_relaxed);
-    metrics.visible = g_visible.load(std::memory_order_relaxed);
-    // 帧率由整帧耗时直接换算：比 ImGui 的 Framerate 更贴近"这条管线真正跑多快"。
-    metrics.fps = metrics.frame_ms > 0.01 ? static_cast<float>(1000.0 / metrics.frame_ms) : 0.0f;
-    return metrics;
+Metrics Snapshot() { return SnapshotAt(std::chrono::steady_clock::now()); }
+
+Metrics SnapshotAt(const std::chrono::steady_clock::time_point now) {
+    // 速率采样只在本函数（UI/测试线程）推进，工作线程仅更新原子累计值。
+    g_packet_rate.Observe(CounterValue(Counter::Packets), now);
+    g_byte_rate.Observe(CounterValue(Counter::Bytes), now);
+    g_complete_rate.Observe(CounterValue(Counter::CompleteFrames), now);
+    g_decode_rate.Observe(CounterValue(Counter::DecodedFrames), now);
+    g_display_rate.Observe(CounterValue(Counter::DisplayedFrames), now);
+
+    Metrics m;
+    m.decode_ms = g_decode_ms.load(std::memory_order_relaxed);
+    m.convert_ms = g_convert_ms.load(std::memory_order_relaxed);
+    m.upload_ms = g_upload_ms.load(std::memory_order_relaxed);
+    m.ui_ms = g_ui_ms.load(std::memory_order_relaxed);
+    m.frame_ms = g_frame_ms.load(std::memory_order_relaxed);
+    m.udp_queue = g_udp_queue.load(std::memory_order_relaxed);
+    m.dropped_frames = g_dropped.load(std::memory_order_relaxed);
+    std::uint32_t recent = 0;
+    for (const std::uint32_t bucket : g_drop_ring) recent += bucket;
+    m.recent_drops = static_cast<int>(recent);
+    m.video_width = g_video_width.load(std::memory_order_relaxed);
+    m.video_height = g_video_height.load(std::memory_order_relaxed);
+    m.visible = g_visible.load(std::memory_order_relaxed);
+    m.fps = m.frame_ms > 0.01 ? static_cast<float>(1000.0 / m.frame_ms) : 0.0f;
+
+    m.packets = CounterValue(Counter::Packets);
+    m.bytes = CounterValue(Counter::Bytes);
+    m.complete_frames = CounterValue(Counter::CompleteFrames);
+    m.abandoned_frames = CounterValue(Counter::AbandonedFrames);
+    m.duplicate_shards = CounterValue(Counter::DuplicateShards);
+    m.bad_packets = CounterValue(Counter::BadPackets);
+    m.frame_gaps = CounterValue(Counter::FrameGaps);
+    m.queue_dropped_packets = CounterValue(Counter::QueueDroppedPackets);
+    m.packet_rate_1s = g_packet_rate.Rate(now, 1.0);
+    m.packet_rate_5s = g_packet_rate.Rate(now, 5.0);
+    m.rx_fps_1s = g_complete_rate.Rate(now, 1.0);
+    m.rx_fps_5s = g_complete_rate.Rate(now, 5.0);
+    m.rx_mbps_1s = g_byte_rate.Rate(now, 1.0) * 8.0 / 1'000'000.0;
+    m.rx_mbps_5s = g_byte_rate.Rate(now, 5.0) * 8.0 / 1'000'000.0;
+
+    m.decoded_frames = CounterValue(Counter::DecodedFrames);
+    m.decode_errors = CounterValue(Counter::DecodeErrors);
+    m.keyframe_waits = CounterValue(Counter::KeyframeWaits);
+    m.decoder_resets = CounterValue(Counter::DecoderResets);
+    m.decode_fps_1s = g_decode_rate.Rate(now, 1.0);
+    m.decode_fps_5s = g_decode_rate.Rate(now, 5.0);
+    const auto decode_age_us = g_decode_age_us.load(std::memory_order_relaxed);
+    m.decode_latency_ms = decode_age_us >= 0 ? static_cast<double>(decode_age_us) / 1000.0 : 0.0;
+    m.codec = static_cast<video::VideoCodec>(g_codec.load(std::memory_order_relaxed));
+    m.codec_mode = static_cast<video::CodecMode>(g_codec_mode.load(std::memory_order_relaxed));
+    m.decoder_available = g_decoder_available.load(std::memory_order_relaxed);
+    m.waiting_keyframe = g_waiting_keyframe.load(std::memory_order_relaxed);
+
+    m.displayed_frames = CounterValue(Counter::DisplayedFrames);
+    m.display_fps_1s = g_display_rate.Rate(now, 1.0);
+    m.display_fps_5s = g_display_rate.Rate(now, 5.0);
+    const auto display_age_us = g_display_age_us.load(std::memory_order_relaxed);
+    m.frame_age_ms = display_age_us >= 0 ? static_cast<double>(display_age_us) / 1000.0 : 0.0;
+    return m;
 }
 
 ScopedTimer::~ScopedTimer() {
-    if (sink_ == nullptr) {  // 没指定上报目标
-        return;  // 什么都不做
-    }
-    const auto elapsed = std::chrono::steady_clock::now() - start_;  // 计算经过时间
-    const double milliseconds = std::chrono::duration<double, std::milli>(elapsed).count();  // 转毫秒
-    sink_(milliseconds);  // 上报
+    if (sink_ == nullptr) return;
+    const auto elapsed = std::chrono::steady_clock::now() - start_;
+    sink_(std::chrono::duration<double, std::milli>(elapsed).count());
 }
 
 }  // namespace RoboGo::app::perf
-

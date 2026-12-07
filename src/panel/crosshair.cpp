@@ -11,26 +11,24 @@
 // · 弧用 72 段折线近似（kArcSegments），AddPolyline 走 ImGui 1.92.8 的新签名
 // (col, thickness, flags)，旧签名参数顺序已废弃；
 // · 数值颜色与弧颜色解耦：只在 ≥3/4 或超热量时提高对比度，常态保持低干扰。
-// 依赖：ImGui（imgui_internal.h 提供 GetScale）、ui/hud_primitives.h（居中文字）、ui/theme.h。
+// 依赖：ImGui（imgui_internal.h 提供 GetScale）、ui/hud_primitives.hpp（居中文字）、ui/theme.hpp。
 // 注意：本文件只读 State，不发送任何上行指令；窗口带 NoBackground/NoDecoration，
 // 绘制坐标取窗口中心而非视口中心，由主窗口负责把该窗口摆到屏幕中央。
 // 2027-11-06 按 DJI 官方《RoboMaster 青少年对抗赛 选手端界面说明》重做热量环；
 // 2027-11-08 按要求收敛成「一圈」：只保留枪管热量，从 12 点逆时针增长，
 // 按 1/2、3/4 上限分档换色，超热量整圈变红。
 // 内层血量环、中层缓冲环、棕色余辉、血量火花线、事件涟漪全部移除。
-// [pch-split] 本模块显式依赖（原由全局 pch.h 隐式提供）
+// [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include "imgui.h"
 #include "imgui_internal.h"
 // [/pch-split]
-#include "crosshair.h"
-
+#include "crosshair.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 
-#include "ui/hud_primitives.h"
-#include "ui/theme.h"
-
+#include "ui/hud_primitives.hpp"
+#include "ui/theme.hpp"
 namespace {
 
 using RoboGo::ui::hud::AddTextCenteredIn;

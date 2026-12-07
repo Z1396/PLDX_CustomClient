@@ -1,11 +1,11 @@
 // 本机与友军状态类 MQTT 消息处理（协议 2.2.8 ~ 2.2.13、2.2.16）。
 // 这些消息都是「解析成功即覆盖 State 快照」，没有额外副作用。
-// [pch-split] 本模块显式依赖（原由全局 pch.h 隐式提供）
+// [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include <google/protobuf/message.h>
 #include <messages.pb.h>
 // [/pch-split]
-#include "mqtt/handlers.h"
-
+#include "mqtt/handlers.hpp"
+#include "mqtt/protocol_stats.hpp"  // F3 页最近字段摘要
 namespace RoboGo::mqtt {
 
 /**
@@ -19,6 +19,10 @@ namespace RoboGo::mqtt {
 void HandleRobotInjuryStat(State &state, std::string_view topic, const std::string &payload) {
     RobotInjuryStat message;
     if (ParseInto(topic, payload, message)) {
+        char summary[160];
+        std::snprintf(summary, sizeof(summary), "total_damage=%u killer=%u",
+                      message.total_damage(), message.killer_id());
+        RecordTopicSummary(topic, summary);
         state.robot_injury_stat = std::move(message);
     }
 }
@@ -34,6 +38,12 @@ void HandleRobotInjuryStat(State &state, std::string_view topic, const std::stri
 void HandleRobotRespawnStatus(State &state, std::string_view topic, const std::string &payload) {
     RobotRespawnStatus message;
     if (ParseInto(topic, payload, message)) {
+        char summary[160];
+        std::snprintf(summary, sizeof(summary), "pending=%d progress=%u/%u",
+                      message.is_pending_respawn() ? 1 : 0,
+                      message.current_respawn_progress(),
+                      message.total_respawn_progress());
+        RecordTopicSummary(topic, summary);
         state.robot_respawn_status = std::move(message);
     }
 }
@@ -51,6 +61,11 @@ void HandleRobotStaticStatus(State &state, std::string_view topic, const std::st
     RobotStaticStatus message;
     if (ParseInto(topic, payload, message)) {
         // robot_id 决定本机红蓝阵营，是判断敌我与敌方血量映射的前提。
+        char summary[160];
+        std::snprintf(summary, sizeof(summary), "id=%u type=%u alive=%u field=%u conn=%u",
+                      message.robot_id(), message.robot_type(), message.alive_state(),
+                      message.field_state(), message.connection_state());
+        RecordTopicSummary(topic, summary);
         state.robot_static_status = std::move(message);
     }
 }
@@ -67,6 +82,11 @@ void HandleRobotDynamicStatus(State &state, std::string_view topic, const std::s
     RobotDynamicStatus message;
     if (ParseInto(topic, payload, message)) {
         // 10Hz 推送，是准星热量环、本车卡血量/弹量的直接数据源。
+        char summary[128];
+        std::snprintf(summary, sizeof(summary), "hp=%u heat=%.1f ammo=%u",
+                      message.current_health(), message.current_heat(),
+                      message.remaining_ammo());
+        RecordTopicSummary(topic, summary);
         state.robot_dynamic_status = std::move(message);
     }
 }
@@ -82,6 +102,22 @@ void HandleRobotDynamicStatus(State &state, std::string_view topic, const std::s
 void HandleRobotModuleStatus(State &state, std::string_view topic, const std::string &payload) {
     RobotModuleStatus message;
     if (ParseInto(topic, payload, message)) {
+        // 统计在线模块数（状态值为 1 视为在线；2 表示安装不规范按离线计）。
+        const std::uint32_t module_states[] = {
+                message.power_manager(), message.rfid(),        message.light_strip(),
+                message.small_shooter(), message.big_shooter(), message.uwb(),
+                message.armor(),         message.video_transmission(),
+                message.capacitor(),     message.main_controller()};
+        int online_modules = 0;
+        for (std::uint32_t module_state : module_states) {
+            if (module_state == 1) {
+                ++online_modules;
+            }
+        }
+        char summary[160];
+        std::snprintf(summary, sizeof(summary), "online_modules=%d/10 modular_42mm=%u",
+                      online_modules, message.modular_42mm());
+        RecordTopicSummary(topic, summary);
         state.robot_module_status = std::move(message);
     }
 }
@@ -101,6 +137,10 @@ void HandleRobotPosition(State &state, std::string_view topic, const std::string
     RobotPosition message;
     if (ParseInto(topic, payload, message)) {
         // 解析成功才覆盖快照；失败时 ParseInto 已打 ERROR，State 保留上一次值。
+        char summary[160];
+        std::snprintf(summary, sizeof(summary), "x=%.1f y=%.1f z=%.1f yaw=%.0f",
+                      message.x(), message.y(), message.z(), message.yaw());
+        RecordTopicSummary(topic, summary);
         state.robot_position = std::move(message);
     }
 }
@@ -116,6 +156,10 @@ void HandleRobotPosition(State &state, std::string_view topic, const std::string
 void HandleRobotPathPlanInfo(State &state, std::string_view topic, const std::string &payload) {
     RobotPathPlanInfo message;
     if (ParseInto(topic, payload, message)) {
+        char summary[160];
+        std::snprintf(summary, sizeof(summary), "intention=%u points=%d sender=%u",
+                      message.intention(), message.offset_x_size(), message.sender_id());
+        RecordTopicSummary(topic, summary);
         state.robot_path_plan_info = std::move(message);
     }
 }

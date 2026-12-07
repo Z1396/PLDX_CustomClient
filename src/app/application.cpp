@@ -1,5 +1,5 @@
 // application.cpp：应用程序核心——解析启动参数、搭建后台服务(MQTT / UDP 视频流 / 串口手柄)，驱动主渲染循环、视频纹理上传与键鼠上报。
-// [pch-split] 本模块显式依赖（原由全局 pch.h 隐式提供）
+// [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include <boost/asio.hpp>
 extern "C" {  // FFmpeg 为 C 接口，需按 C 链接方式包含
 #include <libavcodec/avcodec.h>
@@ -11,23 +11,21 @@ extern "C" {  // FFmpeg 为 C 接口，需按 C 链接方式包含
 #include <readerwriterqueue.h>
 #include <messages.pb.h>
 // [/pch-split]
-#include "application.h"  // 本编译单元的主头文件(声明 ParseLaunchOptions / RunApplication)
-
+#include "application.hpp"  // 本编译单元的主头文件(声明 ParseLaunchOptions / RunApplication)
 #include <expected>  // std::expected / std::unexpected（C++23）
-#include "app/number_parser.h"  // 无异常整数解析（from_chars + std::expected）
-#include "resource/resources.h"  // 内嵌图片解码结果与错误原因
-
-#include "config.h"  // 应用级配置：MQTT 服务端地址的持久化读写
-#include "custom_control_publisher.h"  // CustomControl 周期下发（敌方血量透传给电控）
-#include "keyboard_mouse_state_manager.h"  // 键鼠状态采集与管理(供 update_keyboard_mouse_state 使用)
-#include "perf_stats.h"  // 性能指标采集(解码/转换/上传/渲染耗时、队列深度)
-#include "main_window.h"  // 主窗口/主界面绘制(ShowMainWindow)
-#include "video/rgba_image_transform.h"  // RGBA 缓冲变换工具(如 180 度旋转)
-#include "video/video_stream_manager.h"  // UDP 视频流管理器：绑定端口并解出 AVFrame 回调
-#include "io/controller_input.h"  // 外接 RS232 手柄的载荷解码与按键映射（纯逻辑）
-#include "io/referee_frame.h"  // 串口帧结构（回调参数类型）
-#include "io/serial_controller.h"  // RS232 串口读取（自定义终端的输入外设）
-
+#include "app/number_parser.hpp"  // 无异常整数解析（from_chars + std::expected）
+#include "resource/resources.hpp"  // 内嵌图片解码结果与错误原因
+#include "config.hpp"  // 应用级配置：MQTT 服务端地址的持久化读写
+#include "custom_control_publisher.hpp"  // CustomControl 周期下发（敌方血量透传给电控）
+#include "keyboard_mouse_state_manager.hpp"  // 键鼠状态采集与管理(供 update_keyboard_mouse_state 使用)
+#include "perf_stats.hpp"  // 性能指标采集(解码/转换/上传/渲染耗时、队列深度)
+#include "main_window.hpp"  // 主窗口/主界面绘制(ShowMainWindow)
+#include "video/rgba_image_transform.hpp"  // RGBA 缓冲变换工具(如 180 度旋转)
+#include "video/video_stream_manager.hpp"  // UDP 视频流管理器：绑定端口并解出 AVFrame 回调
+#include "io/controller_input.hpp"  // 外接 RS232 手柄的载荷解码与按键映射（纯逻辑）
+#include "io/command_service.hpp"  // 指令预检/限频/审计/回执
+#include "io/referee_frame.hpp"  // 串口帧结构（回调参数类型）
+#include "io/serial_controller.hpp"  // RS232 串口读取（自定义终端的输入外设）
 // 应用核心实现：解析启动参数、建立后台服务(IO 线程 / MQTT / UDP 视频流 / 串口手柄)、
 // 运行主渲染循环、将视频帧上传为 GPU 纹理，并按需上报键鼠控制与自定义控制载荷。
 namespace {  // 匿名命名空间：本文件内部的辅助函数与类型，不对外暴露
@@ -38,6 +36,8 @@ using RoboGo::app::TextureSlot;     // 纹理槽枚举，定义了视频纹理/�
 using RoboGo::app::TextureView;     // 纹理视图结构体，包含 GPU 句柄与尺寸，用于渲染。
 using RoboGo::app::UiLogMessage;    // UI 日志消息结构体（类型标记 + 文本，不含时间戳；时间是写日志时另存的）。
 using RoboGo::app::VideoFrame;      // 视频帧结构体，包含视频数据、时间戳等。
+namespace perf = RoboGo::app::perf;
+namespace video = RoboGo::video;
 
 constexpr bool kDefaultInvertUdpVideo = false; // UDP 视频是否默认做 180 度旋转
 
@@ -305,7 +305,7 @@ std::string ToHexText(const std::vector<std::uint8_t> &data, const std::size_t l
  * @param raw_mode 只打印原始内容、不做映射（用于反推自家固件的载荷布局）。
  * @param pixels_per_second 摇杆满杆时每秒注入的鼠标像素（灵敏度=1 时）。
  * @note 2027 规则下官方已删除 0x0302/0x0306/0x0309，这里解析的是队伍私有的串口约定；
- *       默认载荷布局见 io/controller_input.h，与固件不一致时只改那张偏移表即可。
+ *       默认载荷布局见 io/controller_input.hpp，与固件不一致时只改那张偏移表即可。
  * @note 只在 IO 线程调用（SerialController 的回调），函数内的 static 无需加锁。
  */
 void HandleControllerFrame(const RoboGo::io::referee::Frame &frame,
@@ -386,24 +386,34 @@ public:  // 构造初始化各组件，之后由主循环调用 ProcessMessages 
                         options.mqtt_host,  // 解析后的 broker 主机
                         options.mqtt_port,  // 解析后的 broker 端口
                         [this](const std::string &topic, const std::string &payload) {     // 下行报文回调(在 IO 线程执行)
-                            message_queue_.emplace(topic, payload); }),                    // (topic, payload) 原样入队
+                            message_queue_.emplace(topic, payload); },                    // (topic, payload) 原样入队
+                        options.mqtt_subscribe_qos1),  // 下行订阅 QoS1；--mqtt-qos0 回退
                         
             // UDP 视频流管理器：绑定 0.0.0.0:video_port 接收图传；每解出一帧调用回调。
             video_stream_manager_(io_context_,  // 同一个执行器，避免多线程竞争
-                                    boost::asio::ip::udp::endpoint(boost::asio::ip::udp::v4(), options.parsed_video_port),  // 监听所有网卡的指定端口
-                                    [this](const AVFrame *frame)  // 每解出一帧(裸 AVFrame)调用一次(IO 线程)
-            {  // 回调体
-                auto video_frame = udp_frame_converter_.convert(frame); // YUV -> RGBA(+旋转)
-                if (video_frame.has_value()) {  // 转换成功
-                    PushUdpVideoFrame(std::move(*video_frame)); // 非 const 才能真移动，避免每帧 8MB 拷贝
-                } else {  // 失败原因随日志带出，现场可区分空帧 / 格式不支持 / 转换故障
+                                    boost::asio::ip::udp::endpoint(boost::asio::ip::udp::v4(), options.parsed_video_port),
+                                    [this](const AVFrame *frame,
+                                           std::chrono::steady_clock::time_point reassembled_at) {
+                auto video_frame = udp_frame_converter_.convert(frame);
+                if (video_frame.has_value()) {
+                    video_frame->reassembled_at = reassembled_at;
+                    perf::RecordVideoSize(video_frame->width, video_frame->height);
+                    PushUdpVideoFrame(std::move(*video_frame));
+                } else {
+                    perf::AddVideoCounter(video::VideoCounter::DecodeErrors);
                     SPDLOG_ERROR("UDP 视频帧转换失败 reason={} format={} width={} height={}",
                                 ToString(video_frame.error()),
                                 frame != nullptr ? frame->format : -1,
                                 frame != nullptr ? frame->width : 0,
                                 frame != nullptr ? frame->height : 0);
                 }
-            }),
+            }, [&options]() {
+                video::VideoDecoderConfig config;
+                config.codec_mode = options.video_codec_mode;
+                config.use_builtin_hevc_param_sets = options.hevc_param_sets;
+                config.hevc_param_sets_file = options.hevc_param_sets_file;
+                return config;
+            }(), [this]() { ClearVideoFrameQueue(); }),
 
             // 外接 RS232 手柄：2027 规则下它只能作为本终端的输入外设，
             // 因此这里读的是队伍私有串口，不走官方任何控制器链路。
@@ -438,6 +448,15 @@ public:  // 构造初始化各组件，之后由主循环调用 ProcessMessages 
                 } else {
                     SPDLOG_INFO("未配置外接串口手柄（如需启用：--serial COM3）");
                 }
+                // 所有成员构造完成后再绑定指令服务；退出时在 Stop() 中先 Unbind。
+                RoboGo::io::CommandService::Default().Bind(
+                        [this]() {
+                            return mqtt_client_.get_connection_state() ==
+                                   RoboGo::io::MqttClient::ConnectionState::Connected;
+                        },
+                        [this](std::string topic, std::string payload) {
+                            mqtt_client_.publish(topic, payload);
+                        });
             }  // 构造函数结束(全部工作在初始化列表中完成)
 
     /**
@@ -490,7 +509,18 @@ public:  // 构造初始化各组件，之后由主循环调用 ProcessMessages 
      * @brief 取出最新的 UDP 视频帧(丢弃积压旧帧，只保留最后一帧)。
      */
     std::optional<VideoFrame> TakeLatestVideoFrame() {  // 无新帧时返回 nullopt
-        return TakeLatestFrame(video_frame_queue_);  // 复用统一的"取最新"逻辑
+        auto latest = TakeLatestFrame(video_frame_queue_);  // 复用统一的"取最新"逻辑
+        if (latest.has_value() && latest->reassembled_at.time_since_epoch().count() != 0) {
+            perf::RecordDisplayedFrame(latest->reassembled_at);
+        }
+        return latest;
+    }
+
+    void ClearVideoFrameQueue() {
+        VideoFrame discarded;
+        while (video_frame_queue_.try_dequeue(discarded)) {
+            udp_frame_converter_.ReleaseFrame(std::move(discarded));
+        }
     }
 
     /**
@@ -555,6 +585,7 @@ public:  // 构造初始化各组件，之后由主循环调用 ProcessMessages 
             return;  // 已停过则直接返回
         }
         stopped_ = true;  // 标记已停止
+        RoboGo::io::CommandService::Default().Unbind();  // 先解除指令服务对本客户端的引用
         video_test_stop_.store(true, std::memory_order_relaxed);  // 先让合成视频源停下，避免它继续入队
         if (video_test_thread_.joinable()) {  // 自检线程可能从未启动
             video_test_thread_.join();  // 等它退出
@@ -656,7 +687,15 @@ LaunchOptions ParseLaunchOptions(const std::vector<std::string> &args) {  // 只
     options.mqtt_server = DefaultMqttServer(); // 默认 MQTT 服务器地址（配置优先，其次 192.168.12.1）
     options.video_port = "3334"; // 默认 UDP 视频端口
     options.invert_udp_video = kDefaultInvertUdpVideo; // 默认是否旋转
-    options.capture_mode = "mqtt"; // 默认只抓 MQTT（图传全量抓包每场约 1GB，见 logging.h 的档位说明）
+    options.capture_mode = "mqtt"; // 默认只抓 MQTT（图传全量抓包每场约 1GB，见 logging.hpp 的档位说明）
+    options.video_codec_mode = video::CodecMode::Hevc; // 2026/2027 官方图传默认 HEVC
+    options.hevc_param_sets = true; // 默认注入内嵌 VPS/SPS/PPS，码流内参数仍优先
+
+    // 雷达线上格式：配置持久化优先，缺省 nested；命令行显式值在参数循环里覆盖。
+    const std::string configured_radar_format = RoboGo::app::LoadConfiguredRadarWireFormat();
+    if (!RoboGo::protocol::ParseRadarWireFormat(configured_radar_format, options.radar_wire_format)) {
+        options.radar_wire_format = RoboGo::protocol::RadarWireFormat::Nested;
+    }
 
     // 抓包档位：环境变量先给一个默认值，命令行随后可覆盖（便于比赛现场临时切换）
     if (const char *capture_env = std::getenv("ROBOGO_CAPTURE"); capture_env != nullptr && capture_env[0] != '\0') {
@@ -689,6 +728,29 @@ LaunchOptions ParseLaunchOptions(const std::vector<std::string> &args) {  // 只
         } else if (args[i] == "--capture" && i + 1 < args.size()) { // --capture off|mqtt|all
             options.capture_mode = args[i + 1]; // 取下一个参数作为抓包档位
             ++i; // 跳过已消费的值
+        } else if (args[i] == "--mqtt-qos0") { // 下行订阅回退 QoS0，兼容只接受 QoS0 的现场 broker
+            options.mqtt_subscribe_qos1 = false;
+        } else if (args[i] == "--video-codec" && i + 1 < args.size()) {
+            if (!video::ParseCodecMode(args[i + 1], options.video_codec_mode)) {
+                SPDLOG_ERROR("未知 --video-codec={}，可选 hevc|h264|jpeg|auto；回退默认 hevc",
+                             args[i + 1]);
+                options.video_codec_mode = video::CodecMode::Hevc;
+            }
+            ++i;
+        } else if (args[i] == "--hevc-param-sets" && i + 1 < args.size()) {
+            options.hevc_param_sets_file = args[i + 1];
+            options.hevc_param_sets = true;
+            ++i;
+        } else if (args[i] == "--no-hevc-param-sets") {
+            options.hevc_param_sets = false;
+            options.hevc_param_sets_file.clear();
+        } else if (args[i] == "--radar-wire-format" && i + 1 < args.size()) { // --radar-wire-format nested|flat
+            RoboGo::protocol::RadarWireFormat parsed_format = options.radar_wire_format;
+            if (RoboGo::protocol::ParseRadarWireFormat(args[i + 1], parsed_format)) {
+                options.radar_wire_format = parsed_format;
+                options.radar_wire_format_explicit = true;
+            }
+            ++i; // 跳过已消费的值
         } else if (args[i] == "--video-test") { // --video-test：用合成画面替代图传
             options.video_test = true; // 打开合成视频源
         } else if (args[i] == "--serial" && i + 1 < args.size()) { // --serial COM3：启用外接 RS232 手柄
@@ -720,12 +782,35 @@ LaunchOptions ParseLaunchOptions(const std::vector<std::string> &args) {  // 只
 int RunApplication(platform::PlatformBackend &platform_backend, const LaunchOptions &options) {  // 主线程：整个渲染循环都在此函数内
     const auto main_start = std::chrono::steady_clock::now(); // 记录启动时刻(用于统计耗时)
     SPDLOG_INFO("程序启动");  // 第一条日志，便于在日志里定位一次启动
+    // 雷达线上格式在 MQTT 下发分发前确定；命令行显式指定时持久化，方便下次启动沿用。
+    RoboGo::protocol::SetRadarWireFormat(options.radar_wire_format);
+    if (options.radar_wire_format_explicit &&
+        !RoboGo::app::SaveConfiguredRadarWireFormat(RoboGo::protocol::ToString(options.radar_wire_format))) {
+        SPDLOG_WARN("雷达线上格式保存失败，本次仅生效于当前进程");
+    }
     // 打印解析后的启动参数，便于排查配置问题。
-    SPDLOG_INFO("解析启动参数 mqtt_server={} video_port={} invert_udp_video={} capture={}",  // 原始参数
-                options.mqtt_server,  // MQTT 服务器地址
-                options.video_port,  // UDP 视频端口
-                options.invert_udp_video,  // 是否旋转 UDP 视频
-                options.capture_mode);  // 网络抓包档位（off/mqtt/all）
+    std::string codec_detail;
+    if (!video::VideoDecoder::ValidateStartupMode(options.video_codec_mode, &codec_detail)) {
+        SPDLOG_CRITICAL("启动 codec 检查失败：{}", codec_detail);
+        return 2;
+    }
+    if (options.hevc_param_sets && !options.hevc_param_sets_file.empty()) {
+        std::vector<std::uint8_t> param_sets;
+        std::string param_error;
+        if (!video::VideoDecoder::ReadHevcParamSetsFile(
+                options.hevc_param_sets_file, param_sets, param_error)) {
+            SPDLOG_CRITICAL("{}", param_error);
+            return 2;
+        }
+    }
+
+    SPDLOG_INFO("解析启动参数 mqtt_server={} video_port={} invert_udp_video={} capture={} "
+                "video_codec={} hevc_param_sets={} hevc_param_sets_file={} radar_wire_format={}",
+                options.mqtt_server, options.video_port, options.invert_udp_video,
+                options.capture_mode, video::ToString(options.video_codec_mode),
+                options.hevc_param_sets,
+                options.hevc_param_sets_file.empty() ? "(内嵌默认)" : options.hevc_param_sets_file,
+                RoboGo::protocol::ToString(options.radar_wire_format));
     SPDLOG_INFO("网络端点已解析 mqtt_host={} mqtt_port={} video_port={}",  // 解析后的端点
                 options.mqtt_host,  // MQTT 服务器主机名
                 options.mqtt_port,  // MQTT 服务器端口
@@ -828,6 +913,13 @@ int RunApplication(platform::PlatformBackend &platform_backend, const LaunchOpti
             }
 
             const auto now = std::chrono::steady_clock::now();  // 本帧统一时间基准
+
+            // 指令回执超时推进；断链时把已有数据标记为失效，恢复后由新消息自动转回实时。
+            RoboGo::io::CommandService::Default().Tick();
+            if (background_services.mqtt_client().get_connection_state() !=
+                RoboGo::io::MqttClient::ConnectionState::Connected) {
+                state.timed.MarkAllLost();
+            }
 
             // 为绘制重新计算 UDP 视频的就绪状态(供界面决定占位/提示)。
             const bool udp_video_display_ready = IsVideoDisplayReady(  // UDP 是否有画面

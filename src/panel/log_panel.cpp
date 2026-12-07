@@ -10,23 +10,22 @@
 // · 仅当最新 sequence 与上一帧不同时才 SetScrollHereY，避免用户手动往上翻时被反复拽回底部；
 // · 级别 0/1/2 分别映射普通/警告/错误，未知级别回落到普通色，不抛异常；
 // · 日志本身的合并、去重、repeat_count 累计都在 MQTT handler 里完成，本文件只负责呈现。
-// 依赖：ImGui、ui/theme.h、main_window.h（LogEntry / State 定义）。
+// 依赖：ImGui、ui/theme.hpp、main_window.hpp（LogEntry / State 定义）。
 // 注意：窗口带 NoScrollbar，滚动完全由程序控制；不要在别处再对同一 Child 调 SetScrollHereY。
 // 2027-11-06 按「主界面定稿」：去掉「本车日志 + 系统日志」标题，事件直接浮在背景上；
 // 每行加一条按级别取色的细竖标，替代原来的灰面板与标题，其余日志合并/去重/自动滚动逻辑不变。
-// [pch-split] 本模块显式依赖（原由全局 pch.h 隐式提供）
+// [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include "imgui.h"
 #include "imgui_internal.h"
 // [/pch-split]
-#include "log_panel.h"
-#include "ui/theme.h"
-
+#include "log_panel.hpp"
+#include "ui/theme.hpp"
 namespace {
 
 /**
  * @brief 根据日志类型返回展示颜色（0=普通，1=警告，2=错误）。
  * @note 思路：default 回落到普通色，保证将来新增级别不会显示成黑色或崩溃。
- * @return ImGui 需要的 ImVec4（由 theme.h 的 V() 从 ImU32 转换）。
+ * @return ImGui 需要的 ImVec4（由 theme.hpp 的 V() 从 ImU32 转换）。
  */
 ImVec4 GetLogTextColor(const LogEntry &log) {
     switch (log.type) {

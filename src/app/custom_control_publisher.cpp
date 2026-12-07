@@ -2,15 +2,14 @@
 //
 // 这 13 字节是客户端与机器人电控之间的私有约定：5 个 uint16 小端血量槽 + 2 字节保留 + 1 字节调试计数。
 // 任何格式改动都必须与电控同步，否则机器人端会读错位。
-// [pch-split] 本模块显式依赖（原由全局 pch.h 隐式提供）
+// [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include <google/protobuf/message.h>
 #include <messages.pb.h>
 // [/pch-split]
-#include "app/custom_control_publisher.h"
-
-#include "custom_control_payload.h"  // BuildCustomControlPayload / 槽位与偏移常量
-#include "logging/logging.h"
-
+#include "app/custom_control_publisher.hpp"
+#include "custom_control_payload.hpp"  // BuildCustomControlPayload / 槽位与偏移常量
+#include "io/command_sender.hpp"      // 统一校验/发布出口，禁止绕过协议约束
+#include "logging/logging.hpp"
 /**
  * @brief 按需下发 CustomControl 自定义控制包（敌方血量透传包）
  * @param state 全局状态容器，保存战场状态、上一次发包时间、机器人静态信息等
@@ -97,15 +96,12 @@ void PublishCustomControlIfDue(State &state, RoboGo::io::MqttClient &mqtt_client
     CustomControl custom_control;
     custom_control.set_data(std::string(data.begin(), data.end()));
 
-    std::string serialized;
-    // protobuf序列化：对象 -> 二进制字符串
-    if (custom_control.SerializeToString(&serialized)) {
-        // MQTT发布到主题 CustomControl，下位机订阅这个topic收包
-        mqtt_client.publish("CustomControl", serialized);
+    // 走统一发布出口：10Hz 高频路径不逐包打 INFO，避免日志洪水。
+    if (RoboGo::io::PublishCommand(mqtt_client, "CustomControl", custom_control, false)) {
         // 更新发包时间戳，作为下一次节流判断的基准
         state.last_custom_control_publish_time = now;
     }
-    // 序列化失败：不更新时间戳，下一轮到时间会重试发包
+    // 校验/序列化失败：不更新时间戳，下一轮到时间会重试发包
 
     // ====================== 日志防抖逻辑（重点，避免日志洪水） ======================
     // 需求：只有载荷【业务内容真正变化】才打印INFO日志；

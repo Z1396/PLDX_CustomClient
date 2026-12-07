@@ -1,13 +1,13 @@
 // 程序入口模块：依据平台(Windows/Linux)收集命令行参数，创建平台后端，
 // 初始化日志系统，并启动 RoboGo 顶层应用主循环；主循环结束后关闭日志。
 #include <cstdio>   // 崩溃栈诊断用 std::fopen/std::fprintf
-#include "app/application.h"  // 应用层接口：ParseLaunchOptions(解析启动参数) 与 RunApplication(运行主循环)
-#include "logging/logging.h"  // 日志模块接口：initialize / shutdown
-#include "platform/platform_backend.h"  // 平台后端抽象：CreatePlatformBackend 工厂与 application_name 访问器
-
+#include "app/application.hpp"  // 应用层接口：ParseLaunchOptions(解析启动参数) 与 RunApplication(运行主循环)
+#include "logging/logging.hpp"  // 日志模块接口：initialize / shutdown
+#include "platform/platform_backend.hpp"  // 平台后端抽象：CreatePlatformBackend 工厂与 application_name 访问器
 #ifdef _WIN32   // 崩溃栈诊断需要 Win32 + dbghelp（仅在 Windows 下引入）
 #include <windows.h>   // 异常处理与线程上下文：SetUnhandledExceptionFilter / CONTEXT
-#include <shellapi.h>  // [pch-split] CommandLineToArgvW：把 WinMain 的命令行拆成 argv
+#include <shellapi.h>
+// [pch-split] CommandLineToArgvW：把 WinMain 的命令行拆成 argv
 #include <dbghelp.h>   // 符号解析：SymInitialize / SymFromAddr / StackWalk64
 #endif   // 结束 Windows 头文件引入
 

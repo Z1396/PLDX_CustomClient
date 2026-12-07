@@ -8,12 +8,14 @@
 // 2) 收包出错不退出协程，而是关闭 socket、退避 200ms 后重绑，网线抖动/图传发送端重启都能自愈；
 // 3) 从未绑定成功时每 500ms 重试一次，等占用端口的进程退出后自动接上。
 // 依赖：Boost.Asio（UDP + 协程）、spdlog、RoboGo::logging（网络抓包）。
-// [pch-split] 本模块显式依赖（原由全局 pch.h 隐式提供）
+// [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include <boost/asio.hpp>
 #include <readerwriterqueue.h>
 // [/pch-split]
-#include "video_stream_receiver.h"  // 本编译单元的主头文件(声明 VideoStreamReceiver)
-#include "logging/logging.h"  // 网络报文抓包接口(log_network_payload)
+#include "video_stream_receiver.hpp"  // 本编译单元的主头文件(声明 VideoStreamReceiver)
+#ifndef RM2027_SDK_BUILD
+#include "logging/logging.hpp"  // 网络报文抓包接口(log_network_payload)；独立 SDK 不启用抓包
+#endif
 
 namespace RoboGo::io {  // 进入网络 IO 命名空间
 
@@ -152,6 +154,7 @@ namespace RoboGo::io {  // 进入网络 IO 命名空间
                 continue;  // 回到顶部重绑并继续收包
             }
 
+#ifndef RM2027_SDK_BUILD
             // 记录发送方地址，用于日志与抓包
             const std::string sender = sender_endpoint.address().to_string() + ":" + std::to_string(sender_endpoint.port());  // 拼成 "ip:port" 字符串
             // 按 network_capture 格式记录原始视频报文（rx），供复盘
@@ -170,6 +173,7 @@ namespace RoboGo::io {  // 进入网络 IO 命名空间
                                                   */
                                                  std::span<const uint8_t>(buffer).first(length),  // 从整块缓冲区构造带边界的 span，再取本次实收的 length 字节
                                                  sender);  // 发送方地址，便于多路流溯源
+#endif
             // 把数据指针与长度交给解码管线
             on_receive_packet(buffer.data(), length);  // 回调内必须完成拷贝/解析，返回后 buffer 可能被下一包覆盖
         }

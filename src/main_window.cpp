@@ -1,25 +1,25 @@
 // main_window.cpp：主窗口实现——MQTT 下行消息分发与状态刷新、各面板布局调度、自定义控制包下发，以及本车/系统日志的维护。
-// [pch-split] 本模块显式依赖（原由全局 pch.h 隐式提供）
+// [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include "imgui.h"
 #include "imgui_stdlib.h"
 #include "imgui_internal.h"
 #include <messages.pb.h>
 // [/pch-split]
-#include "main_window.h"  // 本模块头文件：引入 State 定义与 ShowMainWindow/HandleMqttMessage 等函数声明
-#include "mqtt/mqtt_router.h"  // MQTT 下行分发：按 topic 查表调用 mqtt/handlers_*.cpp 中的处理函数
-#include "keyboard_mouse_state_manager.h"  // 键鼠状态管理器：准星面板据此读取操作手的鼠标位移/按键状态
-#include "logging/logging.h"  // 日志封装：提供 SPDLOG_INFO/WARN/ERROR/DEBUG 等宏(spdlog 的薄封装)
-#include "panel/bottom_panel.h"  // 底部信息条面板：显示操作提示/状态摘要
-#include "panel/buff_panel.h"  // 增益面板：显示当前生效的 Buff 列表
-#include "panel/commander_panel.h"  // 指挥手综合指挥台：全屏地图 + 双方信息 + 哨兵/飞镖/空中指令
-#include "panel/crosshair.h"  // 准星面板：比赛中在全屏覆盖层上绘制自瞄准星
-#include "panel/header_panel.h"  // 顶部状态栏：比分/阶段/倒计时
-#include "panel/log_panel.h"  // 日志面板：滚动显示本车日志与系统日志
-#include "panel/mini_map.h"  // 小地图面板：绘制场地、自身与友军/敌方位置
-#include "panel/perf_panel.h"  // 性能浮层：解码/转换/上传/渲染耗时（F12 呼出）
-#include "panel/robot_status_panel.h"  // 本车状态面板：血条/热量/弹量等
-#include "panel/start_panel.h"  // 开局面板：赛前选型、连接与开始比赛入口
-
+#include "main_window.hpp"  // 本模块头文件：引入 State 定义与 ShowMainWindow/HandleMqttMessage 等函数声明
+#include "mqtt/mqtt_router.hpp"  // MQTT 下行分发：按 topic 查表调用 mqtt/handlers_*.cpp 中的处理函数
+#include "keyboard_mouse_state_manager.hpp"  // 键鼠状态管理器：准星面板据此读取操作手的鼠标位移/按键状态
+#include "logging/logging.hpp"  // 日志封装：提供 SPDLOG_INFO/WARN/ERROR/DEBUG 等宏(spdlog 的薄封装)
+#include "panel/bottom_panel.hpp"  // 底部信息条面板：显示操作提示/状态摘要
+#include "panel/buff_panel.hpp"  // 增益面板：显示当前生效的 Buff 列表
+#include "panel/commander_panel.hpp"  // 指挥手综合指挥台：全屏地图 + 双方信息 + 哨兵/飞镖/空中指令
+#include "panel/crosshair.hpp"  // 准星面板：比赛中在全屏覆盖层上绘制自瞄准星
+#include "panel/header_panel.hpp"  // 顶部状态栏：比分/阶段/倒计时
+#include "panel/log_panel.hpp"  // 日志面板：滚动显示本车日志与系统日志
+#include "panel/mini_map.hpp"  // 小地图面板：绘制场地、自身与友军/敌方位置
+#include "panel/perf_panel.hpp"  // 性能浮层：解码/转换/上传/渲染耗时（F12 呼出）
+#include "panel/protocol_panel.hpp"  // 协议调试页（F3 呼出，默认隐藏）
+#include "panel/robot_status_panel.hpp"  // 本车状态面板：血条/热量/弹量等
+#include "panel/start_panel.hpp"  // 开局面板：赛前选型、连接与开始比赛入口
 // 无名命名空间：本文件内部使用的 UI 辅助函数集合（字符串解析、日志缓存、视频缩放、标尺绘制），不对外暴露。
 namespace {  // 匿名命名空间开始：内部符号仅在当前翻译单元可见，避免与其他文件的同名函数冲突
 
@@ -124,9 +124,130 @@ State CreateInitialState() {  // 返回一个字段均已初始化的 State 值
 }
 
 /**
+ * @brief 盲操覆盖层：官方界面被飞镖致盲/遮挡时，用最小 HUD 保留图传与自身关键数据。
+ * @note F5 切换；只影响呈现，不改变控制链路。正常 HUD 仍在其下方继续更新。
+ * @note 关键点：绝不能带 ImGuiWindowFlags_NoBringToFrontOnFocus —— ImGui 会把这类窗口
+ *       push_front 到窗口列表最底层（imgui.cpp AddWindow），实测导致登录页/ HUD 压在覆盖层之上。
+ *       覆盖层必须作为普通窗口最后创建，才能盖住先画的所有面板；F3 协议页则通过
+ *       IsProtocolPanelVisible() 让位，保证调试页仍能看到。
+ */
+static void ShowBlindOverlay(const State &state, const ImTextureRef video_texture_ref,
+                             const bool video_ready) {
+    if (!is_blind_mode()) return;
+    if (RoboGo::panel::IsProtocolPanelVisible()) return;  // F3 优先：调试页打开时暂时收起覆盖层
+    const ImGuiViewport *viewport = ImGui::GetMainViewport();
+    const float scale = ImGui::GetScale();
+    const ImVec2 origin = viewport->Pos;
+    const ImVec2 far(origin.x + viewport->Size.x, origin.y + viewport->Size.y);
+    ImGui::SetNextWindowPos(origin, ImGuiCond_Always);
+    ImGui::SetNextWindowSize(viewport->Size, ImGuiCond_Always);
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration |
+                                   ImGuiWindowFlags_NoMove |
+                                   ImGuiWindowFlags_NoSavedSettings |
+                                   ImGuiWindowFlags_NoFocusOnAppearing |
+                                   ImGuiWindowFlags_NoNav;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    // 不透明深色底：视频未就绪时也能彻底遮住下层 UI；视频就绪时再整屏贴图。
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.031f, 0.039f, 0.055f, 1.0f));
+    if (ImGui::Begin("##blind_mode_overlay", nullptr, flags)) {
+        ImDrawList *draw = ImGui::GetWindowDrawList();
+        if (video_ready && video_texture_ref.GetTexID() != ImTextureID_Invalid) {
+            draw->AddImage(video_texture_ref, origin, far);
+        } else {
+            draw->AddRectFilled(origin, far, IM_COL32(8, 10, 14, 255));
+        }
+        // 上下压暗条，保证文字在任意画面上可读。
+        draw->AddRectFilled(origin, ImVec2(far.x, origin.y + 118.0f * scale),
+                            IM_COL32(0, 0, 0, 150));
+        draw->AddRectFilled(ImVec2(origin.x, far.y - 54.0f * scale), far,
+                            IM_COL32(0, 0, 0, 150));
+
+        const float base_size = ImGui::GetStyle().FontSizeBase;
+        ImGui::SetCursorPos(ImVec2(28.0f * scale, 18.0f * scale));
+        ImGui::PushFont(nullptr, base_size * 1.9f);
+        if (state.game_status.has_value()) {
+            ImGui::Text("阶段 %u    剩余 %u s", state.game_status->current_stage(),
+                        state.game_status->stage_countdown_sec());
+        } else {
+            ImGui::Text("等待比赛数据");
+        }
+        ImGui::PopFont();
+
+        ImGui::SetCursorPos(ImVec2(28.0f * scale, 76.0f * scale));
+        if (state.robot_dynamic_status.has_value()) {
+            const auto &dynamic = *state.robot_dynamic_status;
+            ImGui::PushFont(nullptr, base_size * 1.55f);
+            ImGui::Text("HP %u    弹量 %u    热量 %.0f", dynamic.current_health(),
+                        dynamic.remaining_ammo(), dynamic.current_heat());
+            ImGui::PopFont();
+        } else {
+            ImGui::TextDisabled("本机实时数据未到达");
+        }
+
+        if (is_control_watchdog_expired()) {
+            ImGui::SetCursorPos(ImVec2(28.0f * scale, 122.0f * scale));
+            ImGui::PushFont(nullptr, base_size * 1.2f);
+            ImGui::TextColored(ImVec4(1.0f, 0.42f, 0.42f, 1.0f),
+                               "控制链路异常：已释放按键，等待恢复");
+            ImGui::PopFont();
+        }
+
+        ImGui::SetCursorPos(ImVec2(28.0f * scale, far.y - 40.0f * scale));
+        ImGui::TextDisabled("F5 退出盲操    F3 协议页    图传%s",
+                            video_ready ? "正常" : "异常/等待中");
+    }
+    ImGui::End();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(2);
+}
+
+/**
+ * @brief 图传断流遮罩：比赛模式下画面超过阈值未更新时，在屏幕中部给出明确提示。
+ * @note 底图仍保留最后一帧（由调用方绘制），遮罩只负责说明“这是冻结画面”；
+ *       从未收到过帧时提示“等待视频流”。不接管输入，不影响 F3/F5/F12。
+ */
+static void ShowVideoHealthMask(const bool video_ready, const bool texture_valid) {
+    if (!is_in_game_mode() || video_ready) return;
+    const ImGuiViewport *viewport = ImGui::GetMainViewport();
+    const float scale = ImGui::GetScale();
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                                   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoInputs |
+                                   ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing;
+    const float width = 460.0f * scale;
+    const float height = 58.0f * scale;
+    ImGui::SetNextWindowPos(ImVec2((viewport->Size.x - width) * 0.5f,
+                                   viewport->Size.y * 0.42f), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    if (ImGui::Begin("##video_health_mask", nullptr, flags)) {
+        ImDrawList *draw = ImGui::GetWindowDrawList();
+        const ImVec2 pos = ImGui::GetWindowPos();
+        const ImVec2 far(pos.x + width, pos.y + height);
+        draw->AddRectFilled(pos, far, IM_COL32(24, 12, 12, 225), 8.0f * scale);
+        draw->AddRect(pos, far, IM_COL32(235, 80, 80, 230), 8.0f * scale, 1.5f);
+        ImGui::SetCursorPos(ImVec2(0, 8.0f * scale));
+        ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.15f);
+        const char *line1 = texture_valid ? "图传中断：画面为最后一帧" : "图传未就绪：等待视频流";
+        const float text_width = ImGui::CalcTextSize(line1).x;
+        ImGui::SetCursorPosX((width - text_width) * 0.5f);
+        ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.55f, 1.0f), "%s", line1);
+        ImGui::PopFont();
+        ImGui::SetCursorPosX(0);
+        const char *line2 = "数据与操作不受影响；恢复后自动切回实时画面";
+        const float line2_width = ImGui::CalcTextSize(line2).x;
+        ImGui::SetCursorPosX((width - line2_width) * 0.5f);
+        ImGui::TextDisabled("%s", line2);
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(2);
+}
+
+/**
  * @brief 主界面总绘制入口。组织视频背景、顶部栏、状态栏、各功能面板与开局面板的绘制顺序，处理视频主画面切换。
- * @note 思路：先绘制全屏视频背景（按主/次视频源选择并居中缩放），再按布局矩形逐个 SetNextWindow 摆放各 ImGui 面板；在比赛中绘制准星，否则绘制开局面板。返回是否请求切换
- *        UDP 视频翻转。
+ * @note 思路：先绘制全屏视频背景，再按布局矩形逐个 SetNextWindow 摆放各 ImGui 面板；在比赛中绘制准星，否则绘制开局面板。
+ *       返回是否请求切换 UDP 视频翻转。
  */
 bool ShowMainWindow(const State &state,  // 全局状态快照(各面板只读渲染)
                     RoboGo::io::MqttClient &mqtt_client,  // MQTT 客户端(开局面板用于下发选型/开始指令)
@@ -149,6 +270,12 @@ bool ShowMainWindow(const State &state,  // 全局状态快照(各面板只读�
     // 指挥手：登录成功就直接铺开指挥台，不再停留在赛前那一页（那一页对指挥手没有任何可用指令）。
     maybe_auto_enter_commander_console(mqtt_client);
 
+    // F5 盲操模式：飞镖致盲/官方界面遮挡时的最小 HUD；指挥台内不启用。
+    if (!is_commander_console_active() && !ImGui::GetIO().WantTextInput &&
+        ImGui::IsKeyPressed(ImGuiKey_F5, false)) {
+        toggle_blind_mode();
+    }
+
     // 兜底不变量：指挥手只要还连着，就不存在"指挥台已关闭"这个合法状态。
     // 之前「返回」只关界面、保持登录，于是又露出赛前指令页，且自动进入只认连接上升沿、不会把人拉回来。
     // 这里保证任何路径（按钮 / 状态异常 / 断线恢复）关掉指挥台但没登出时，立刻回到指挥台。
@@ -165,12 +292,20 @@ bool ShowMainWindow(const State &state,  // 全局状态快照(各面板只读�
                            background_video_texture_ref, background_video_size, background_video_display_ready,  // 现场画面预览
                            mini_map_texture_ref, mini_map_texture_size,  // 战术地图底图
                            mini_map_terrain_texture_ref, mini_map_terrain_texture_size);  // 地形分层叠加层（M 开关）
+        RoboGo::panel::ShowProtocolPanel(state, mqtt_client);  // 协议调试页默认隐藏（F3 开关），指挥台模式下同样可查
         return false;  // 指挥台不需要翻转 UDP 视频，直接返回
     }
-    // 视频就绪则把整张 UDP 图传贴到背景绘制层；2027 只剩一路，直接拉伸铺满，不再做等比适配。
-    if (background_video_display_ready && background_video_texture_ref.GetTexID() != ImTextureID_Invalid) {  // 就绪且纹理句柄有效(无效句柄贴图会画不出东西)
-        ImGui::GetBackgroundDrawList()->AddImage(background_video_texture_ref, ImVec2(0, 0), viewport->Size, ImVec2(0, 0), ImVec2(1, 1)); // 铺满背景层
-    }  // if 结束(未就绪则本帧不绘制视频底图)
+    // 图传背景：就绪时正常铺满；比赛中断流时保留最后一帧并叠加“图传中断”遮罩。
+    // 之前断流直接把图传整块撤掉，操作手只看到黑屏，无法判断是“没画面”还是“程序卡死”；
+    // 冻帧 + 明确遮罩既能保留最后态势，又不会让人把旧画面误当成实时画面。
+    const bool background_video_texture_valid =
+            background_video_texture_ref.GetTexID() != ImTextureID_Invalid;
+    const bool background_video_frozen =
+            is_in_game_mode() && background_video_texture_valid && !background_video_display_ready;
+    if (background_video_texture_valid && (background_video_display_ready || background_video_frozen)) {
+        ImGui::GetBackgroundDrawList()->AddImage(background_video_texture_ref, ImVec2(0, 0),
+                                                 viewport->Size, ImVec2(0, 0), ImVec2(1, 1));  // 铺满背景层
+    }
     // 【2027 变更】英雄部署模式已在 2027 协议中删除，原叠加在视频上的辅助标尺一并移除。
 
     // 顶部 HUD：定稿改为全视口自绘覆盖层（居中状态胶囊 + 左右各 300px 的队伍条）。
@@ -245,7 +380,11 @@ bool ShowMainWindow(const State &state,  // 全局状态快照(各面板只读�
     // （实测判罚横幅正好落在开局面板范围内，看不见）。
     ShowPenaltyBanner(state); // 生效判罚的顶部横幅(黄牌/红牌/超限)
     ShowEventToasts(state); // 重要事件的顶部浮层提示
+    ShowControlHealthBanner(); // 控制链路看门狗告警（300ms 无成功上报）
+    ShowVideoHealthMask(background_video_display_ready, background_video_texture_valid); // 图传断流遮罩
+    ShowBlindOverlay(state, background_video_texture_ref, background_video_display_ready); // F5 盲操覆盖层
     RoboGo::panel::ShowPerformancePanel(); // 性能浮层(默认隐藏，F12 呼出；内部自行判断可见性)
+    RoboGo::panel::ShowProtocolPanel(state, mqtt_client); // 协议调试页(默认隐藏，F3 呼出；内部自行判断可见性)
 
     // 把"是否请求翻转 UDP 视频"沿调用链返回给上层。
     return toggle_udp_video_inversion_requested;  // 返回值=true 表示用户本帧点击了翻转开关
@@ -286,7 +425,7 @@ void UpdateState(State &state) {  // 由主循环每帧调用一次
 /**
  * @brief 处理从 MQTT 收到的裁判系统/模拟器消息。
  * @note 思路：转交 mqtt/mqtt_router 的静态分发表；每个 topic 的处理函数分布在 mqtt/handlers_*.cpp 中，新增协议消息时只需在分发表加一行、在
- *        handlers.h 加一个声明。
+ *        handlers.hpp 加一个声明。
  */
 void HandleMqttMessage(State &state,  // 待刷新的全局状态
                        RoboGo::io::MqttClient &mqtt_client,  // 保留参数以统一签名（下行分发当前不使用）
