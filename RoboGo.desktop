@@ -3,7 +3,7 @@ Version=1.0
 Encoding=UTF-8
 Name=RoboGo
 # 部署时按本机实际安装路径修改 Exec
-Exec=/path/to/RoboGo/build/release/RoboGo
+Exec=/path/to/RoboGo/build/linux-release/RoboGo
 StartupNotify=true
 Terminal=true
 Type=Application

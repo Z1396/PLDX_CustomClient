@@ -81,8 +81,6 @@ private:
     AVCodecParserContext *av_parser_context = nullptr;
     AVPacket *packet = nullptr;
     AVFrame *decoded_frame = nullptr;
-    AVFrame *transfer_frame = nullptr;
-    AVBufferRef *hw_device_context = nullptr;
 
     FrameCallback frame_callback;
     VideoDecoderConfig config_;

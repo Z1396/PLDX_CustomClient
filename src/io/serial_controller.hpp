@@ -30,7 +30,7 @@
 //   3) 所有网络/串口操作都在 IO 线程，主线程只调 Start/Stop 与读统计量；
 //   4) Stop() 会主动 close 端口，让挂起的 async_read_some 立即以 operation_aborted 返回。
 // 依赖：Boost.Asio（serial_port / steady_timer）、referee_frame.hpp、spdlog。
-// 注意：Windows 下端口名写 "COM3"；Linux 下写 "/dev/ttyUSB0"。串口是独占资源，
+// 注意：Linux 下端口名写 "/dev/ttyUSB0"（或 /dev/ttyACM0）。串口是独占资源，
 //       同一端口不能被官方客户端和本程序同时打开。
 // ============================================================================
 

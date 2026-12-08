@@ -71,7 +71,7 @@ struct LaunchOptions {  // 原始字符串参数与解析结果并存，便于�
 
     // 外接 RS232 手柄：2027 规则已取消「自定义控制器」类别，操作间也不再提供 RS232 口，
     // 它只能作为自定义终端自己的输入外设（手柄 RS232 → USB 转串口 → 本机 COM 口）。
-    std::string serial_port; // 串口设备名(Windows 形如 COM3；Linux 形如 /dev/ttyUSB0)；空表示不启用
+    std::string serial_port; // 串口设备名(Linux 形如 /dev/ttyUSB0)；空表示不启用
     int serial_baud = 115200; // 串口波特率(旧控制器固件默认 115200，8N1 无流控)
     bool serial_raw = false; // 只把收到的帧按十六进制写日志(--serial-raw)：用于反推自家固件的载荷布局
     float serial_scale = 900.0f; // 摇杆满杆时每秒注入的鼠标像素数(灵敏度=1 时)，--serial-scale 可调

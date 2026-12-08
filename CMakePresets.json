@@ -25,17 +25,6 @@
             }
         },
         {
-            "name": "release",
-            "displayName": "Release (Windows clang-cl)",
-            "binaryDir": "${sourceDir}/build/release",
-            "generator": "Ninja",
-            "cacheVariables": {
-                "CMAKE_BUILD_TYPE": "Release",
-                "CMAKE_C_COMPILER": "clang-cl",
-                "CMAKE_CXX_COMPILER": "clang-cl"
-            }
-        },
-        {
             "name": "linux-release",
             "displayName": "Linux Release (需 GCC 12+ / Clang 16+，因使用 std::expected)",
             "binaryDir": "${sourceDir}/build/linux-release",
@@ -58,11 +47,6 @@
         {
             "name": "debug",
             "configurePreset": "debug"
-        },
-        {
-            "name": "release",
-            "configurePreset": "release",
-            "jobs": 6
         },
         {
             "name": "rel-with-debug-info",

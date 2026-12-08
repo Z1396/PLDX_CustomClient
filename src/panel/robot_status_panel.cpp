@@ -11,7 +11,7 @@
 // · 兵种名统一查 robot_registry::kRobotTypes，避免面板各写一份中文名；
 // · 设备离线列表按 UTF-8 码点边界裁短（FitLine），防止长中文把卡片撑破；
 // · 自瞄 / 小陀螺状态由顶部胶囊常驻显示，本卡刻意不重复。
-// 依赖：ImGui（imgui_internal.h 提供 GetScale）、app/robot_registry.hpp、
+// 依赖：ImGui（imgui_internal.h 提供 GetScale）、app/robot_registry.hpp、app/team_util.hpp、
 // ui/format_utils.hpp、ui/hud_primitives.hpp、ui/theme.hpp。
 // 注意：本文件不写 State、不发上行指令；卡片尺寸由主窗口的布局函数决定。
 // 2027-11-06 按「主界面定稿」：由堆叠的彩色文字+进度条，改为一张卡片
@@ -26,6 +26,7 @@
 #include <string>
 
 #include "app/robot_registry.hpp"
+#include "app/team_util.hpp"   // WeAreRed：本车卡按当前阵营取红/蓝
 #include "ui/format_utils.hpp"
 #include "ui/hud_primitives.hpp"
 #include "ui/theme.hpp"
@@ -137,7 +138,8 @@ void ShowRobotStatusPanel(const State &state) {
     const ImU32 text = ui::kTextPrimary;
     const ImU32 text2 = ui::kTextSecondary;
     const ImU32 dim = ui::kTextTertiary;
-    const ImU32 red = ui::kTeamRed;
+    // 本车卡的身份块与血条跟随当前登录阵营：蓝方登录时用蓝色，而不是固定红色。
+    const ImU32 team_color = RoboGo::app::team_util::WeAreRed(state) ? ui::kTeamRed : ui::kTeamBlue;
     const ImU32 border = ui::kBorder;
     const ImU32 slot = WithAlpha(0xFFFFFFFFu, 18);
 
@@ -168,7 +170,7 @@ void ShowRobotStatusPanel(const State &state) {
     // 身份行
     const float head_y = origin.y + 14.0f * s;
     draw_list->AddRectFilled(ImVec2(origin.x + pad, head_y + 1.0f * s),
-                             ImVec2(origin.x + pad + 17.0f * s, head_y + 18.0f * s), red, 4.0f * s);
+                             ImVec2(origin.x + pad + 17.0f * s, head_y + 18.0f * s), team_color, 4.0f * s);
     draw_list->AddRectFilled(ImVec2(origin.x + pad + 5.5f * s, head_y + 7.5f * s),
                              ImVec2(origin.x + pad + 11.5f * s, head_y + 13.5f * s),
                              IM_COL32(255, 255, 255, 235), 1.0f * s);
@@ -202,7 +204,7 @@ void ShowRobotStatusPanel(const State &state) {
     if (hp_ratio > 0.0f) {
         draw_list->AddRectFilled(ImVec2(origin.x + pad, bar_y),
                                  ImVec2(origin.x + pad + inner_w * hp_ratio, bar_y + 5.0f * s),
-                                 red, 3.0f * s);
+                                 team_color, 3.0f * s);
     }
 
     // 三栏指标：热量 / 弹量 / 缓冲能量
@@ -259,7 +261,7 @@ void ShowRobotStatusPanel(const State &state) {
     const std::string offline = CollectOfflineModules(state, has_offline);
     const std::string device_line = "设备: " + FitLine(offline, inner_w - 40.0f * s, 9.5f);
     AddText(draw_list, ImVec2(origin.x + pad, line2_y),
-            has_offline ? WithAlpha(red, 220) : dim, device_line.c_str(), 9.5f);
+            has_offline ? WithAlpha(ui::kTeamRed, 220) : dim, device_line.c_str(), 9.5f);
 
     ImGui::End();
 }

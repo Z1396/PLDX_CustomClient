@@ -21,15 +21,7 @@
 extern "C" {
 #endif
 
-#if defined(_WIN32)
-#if defined(RM2027_C_BUILD)
-#define RM2027_API __declspec(dllexport)
-#else
-#define RM2027_API __declspec(dllimport)
-#endif
-#else
 #define RM2027_API __attribute__((visibility("default")))
-#endif
 
 // 错误码。
 enum {

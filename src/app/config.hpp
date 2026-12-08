@@ -7,7 +7,7 @@
 namespace RoboGo::app {  // 进入应用层命名空间
 
 /**
- * @brief 返回配置文件的绝对路径。位置：Windows 为 %APPDATA%/RoboGo/config.ini；Linux 为 $XDG_CONFIG_HOME/robogo/config.ini或
+ * @brief 返回配置文件的绝对路径。位置：$XDG_CONFIG_HOME/robogo/config.ini，或 ~/.config/robogo/config.ini。
  *        ~/.config/robogo/config.ini；都取不到时退回当前工作目录。
  */
 std::filesystem::path ConfigFilePath();

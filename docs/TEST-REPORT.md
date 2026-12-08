@@ -26,6 +26,7 @@
 | 一键验证 `tests/run_all.py --with-app --xvfb --fail-on-skip` | 通过 6 / 执行 6，失败 0，跳过 0，pass_rate=1.0 |
 | 头文件规范 | 61 个手写头统一为 `.hpp`；构建、CTest、Python、门禁全部回归通过。保留 `gen/messages.pb.h`（protoc 生成）、`sdk/include/rm2027_sdk/rm2027_c.h`（C ABI）、`3rdparty/imgui/include/my_imgui_config.h`（第三方配置） |
 | 可维护性重构 | 第一批：State 拆为 `MatchSnapshot`/`SessionState`/`UiState`；`CommandActions` 门面；F1 装配独立文件；F3 协议页拆 4 个区块；`TrimAscii` 去重。第二批：登录拆到 `start_panel_login.cpp`（`start_panel.cpp` 947 行）、战术地图拆到 `commander_panel_map.cpp`；第三批：哨兵/飞镖/空中页签拆到 `commander_panel_tabs.cpp`、共享控件拆到 `commander_panel_controls.*`；第四批：指挥台按左/中/右栏拆为 `commander_panel_left/center/right.cpp`，布局与原语拆到 `commander_panel_layout.*`（`commander_panel.cpp` 1,719→285 行）。行为不变，门禁 6/6 |
+| 综合指挥台数据核对（rm2027-sim-server） | 与模拟服务器 `/api/state` 逐项一致：红 306/82/166/12、蓝 101 阵亡/103 166/104 54/107 418；基地 9100/9400、前哨 0/700、经济 5340、伤害 10002:8357、控制度 0:0、科技 4。修复中途接入时 `GlobalUnitStatus` 只给当前血量导致的血条满格问题（按 2027 规则最大血量兜底） |
 | 本地严格门禁 `--skip-build --with-app --xvfb --fail-on-skip` | 通过 5 / 执行 5；跳过项按失败计 |
 
 ## 2. 执行命令与证据
@@ -119,19 +120,18 @@ UI 截图通过 mean≈70–71 peak=255 colors≈9600
 | AC-7 SDK/C/Python | 通过（本地） | 消息 SDK/C/Python 通过；视频接收 C ABI 与 Python numpy 拉帧通过（Task 15b） |
 | AC-8 一致性与文档 | 通过 | 检查脚本正/负向、文档四件套与追踪表 |
 | AC-9 构建/回归/性能 | 部分通过 | 构建与回归全绿；性能未在真实 GPU 采样，按未验证处理 |
-| AC-10 交付质量 | 4/5 | 本地交付项全部完成；真实 broker/图传/硬件/Windows 仍需现场 |
+| AC-10 交付质量 | 4/5 | 本地交付项全部完成；真实 broker/图传/硬件仍需现场 |
 
 ## 5. 未验证与现场项
 
 1. **真实裁判系统 broker**：未连接 `192.168.12.1`，SUBACK QoS、实际 topic 集合与断线行为需现场确认。
 2. **官方图传码流**：未接入真实图传；内嵌参数集为 RM2026 抓取样本，分辨率变化后需替换。
-3. **硬件解码**：当前仅有 llvmpipe 软件 Vulkan；D3D11VA/cuvid 未在真实 GPU 上验证（新库已编译 cuvid 解码器）。
-4. **Windows 构建**：本机无 Windows SDK/clang-cl，未执行；源码保留既有平台分支。
-5. **盲操/告警现场可读性**：Xvfb 下已验证遮挡与文案正确；真实赛场光照、图传致盲时的人工可读性需队员现场确认。
-6. **真实抓包回放时延**：回放按抓包时间线工作，但不模拟真实 broker 的网络抖动；断链/弱网仍用 `udp_weaknet_proxy.py` 与停启 broker 验证。
-5. **性能数值**：未采集真实 GPU 下帧时间；`F12` 指标与热路径原子/快照设计已通过静态审查。
-6. **GitHub Actions 远端执行**：`.github/workflows/ci.yml` 已配置，但本机无法运行 GitHub Runner，未宣称远端 CI 已通过；本地等价门禁已全绿。
-7. **FFmpeg 分发合规**：为启用 HEVC 编码引入 libx265（GPL），新库许可证为 GPL v2+；部署环境需安装 `libx265.so.199`。此前 Task 12b/15b 的阻塞已由本次重建解除。
+3. **硬件解码**：当前仅有 llvmpipe 软件 Vulkan；hevc_cuvid 未在真实 GPU 上验证（新库已编译 cuvid 解码器）。
+4. **盲操/告警现场可读性**：Xvfb 下已验证遮挡与文案正确；真实赛场光照、图传致盲时的人工可读性需队员现场确认。
+5. **真实抓包回放时延**：回放按抓包时间线工作，但不模拟真实 broker 的网络抖动；断链/弱网仍用 `udp_weaknet_proxy.py` 与停启 broker 验证。
+6. **性能数值**：未采集真实 GPU 下帧时间；`F12` 指标与热路径原子/快照设计已通过静态审查。
+7. **GitHub Actions 远端执行**：`.github/workflows/ci.yml` 已配置，但本机无法运行 GitHub Runner，未宣称远端 CI 已通过；本地等价门禁已全绿。
+8. **FFmpeg 分发合规**：为启用 HEVC 编码引入 libx265（GPL），新库许可证为 GPL v2+；部署环境需安装 `libx265.so.199`。此前 Task 12b/15b 的阻塞已由本次重建解除。
 
 ## 6. 复现与清理
 

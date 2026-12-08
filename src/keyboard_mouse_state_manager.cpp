@@ -8,21 +8,13 @@
 //   上报频率与画面刷新率彻底解耦。
 // [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include "imgui.h"
-#ifdef _WIN32
-#include <windows.h>
-#endif
 #include <messages.pb.h>
 // [/pch-split]
 #include "keyboard_mouse_state_manager.hpp"  // 本模块头文件：对外函数声明与依赖(ImGui/MQTT/Protobuf 消息类型)
 #include "io/command_sender.hpp"             // 统一校验/发布出口，禁止绕过协议约束
-#ifdef _WIN32
-#include <timeapi.h>  // timeBeginPeriod / timeEndPeriod：把系统定时器精度提到 1ms
-#pragma comment(lib, "winmm.lib")  // 链接 winmm（时间精度 API 所在库，Windows SDK 自带）
-#endif
 
 // 上报周期：14ms ≈ 71.4Hz，留出余量确保任何情况下都不越过协议 75Hz 上限。
-// 说明：Windows 默认定时器精度约 15.6ms，若不调 timeBeginPeriod，sleep_until 会被拉到 64Hz 左右，
-//       虽然也不违规，但会明显低于预期；启动线程时已把精度提到 1ms。
+// Linux 下 sleep_until 使用 CLOCK_MONOTONIC，无需额外提升系统定时器精度。
 constexpr std::chrono::milliseconds kPublishPeriod(14);
 
 // 鼠标位移定点累加的放大倍数：把浮点位移放大成整数存进 atomic<int64_t>，发布时再除回去。
@@ -227,8 +219,9 @@ void set_mouse_sensitivity(float sensitivity) {  // 由配置界面调整灵敏�
 }
 
 /**
- * @brief 累加一次相对鼠标位移（由平台后端 / UI 线程调用，上报线程按周期取走）。关键点：这是「鼠标硬件报告的相对量」，与光标在屏幕上的绝对坐标无关，所以光标被 ClipCursor
- *        钉在窗口边缘时仍能持续产生位移，云台才能连续 360° 旋转。
+ * @brief 累加一次相对鼠标位移（由平台后端 / UI 线程调用，上报线程按周期取走）。
+ * @note Linux 下鼠标被 GLFW_CURSOR_DISABLED 捕获时，ImGui MouseDelta 就是相对位移，
+ *       与光标在屏幕上的绝对坐标无关，云台可以连续 360° 旋转。
  */
 void accumulate_relative_mouse_delta(const float delta_x, const float delta_y) {
     // 菜单 / 指挥台里的移动一律丢弃，避免切回比赛时把菜单操作一次性算进云台。
@@ -457,10 +450,7 @@ static void KeyboardMousePublishLoop() {
     }  // 结束主循环
 }
 
-// Windows 端的鼠标位移不再由本模块采样：平台后端注册 Raw Input 后，
-// 在 WndProc 的 WM_INPUT 分支取 RAWMOUSE.lLastX/lLastY（鼠标硬件的相对位移），
-// 直接调用 accumulate_relative_mouse_delta 累加。相对位移与光标屏幕位置无关，
-// 因此即使 ClipCursor 把光标钉在窗口边缘，云台也能连续 360° 旋转。
+// 鼠标位移由 Linux 平台后端/ImGui 捕获后调用 accumulate_relative_mouse_delta 累加。
 
 /**
  * @brief 启动键鼠上报线程（进程内只启动一次）。参数 mqtt_client：发布用的客户端，调用方必须保证其生命周期长于本线程（application 里先 stop 再停 MQTT）
@@ -471,10 +461,7 @@ void start_keyboard_mouse_publisher(RoboGo::io::MqttClient &mqtt_client) {
         return;  // 直接返回
     }
     g_state.publisher_client = &mqtt_client;  // 绑定客户端（线程退出前不会被清空）
-#ifdef _WIN32
-    timeBeginPeriod(1);  // 把系统定时器精度提到 1ms，否则 sleep_until(14ms) 会被拉到 ~15.6ms
-#endif
-    // 鼠标位移由平台后端（Windows: WM_INPUT / Linux: ImGui MouseDelta）直接累加到原子量，
+    // 鼠标位移由平台后端（Linux: ImGui MouseDelta）直接累加到原子量，
     // 这里只需要一个按固定周期打包发布的上报线程，不再另起光标采样线程。
     g_state.publisher_thread = std::thread(KeyboardMousePublishLoop);  // 启动上报线程
     SPDLOG_INFO("键鼠上报线程已启动 period_ms={} expected_hz={}",  // 记录实际配置，便于现场核对频率
@@ -492,9 +479,6 @@ void stop_keyboard_mouse_publisher() {
     if (g_state.publisher_thread.joinable()) {  // 线程可连接才需要 join
         g_state.publisher_thread.join();  // 最多等一个上报周期（14ms）
     }
-#ifdef _WIN32
-    timeEndPeriod(1);  // 还原系统定时器精度，避免影响其它进程
-#endif
     g_state.publisher_client = nullptr;  // 解绑客户端，防止悬空指针被误用
     SPDLOG_INFO("键鼠上报线程已退出");  // 记录线程生命周期
 }  // stop_keyboard_mouse_publisher 结束
@@ -550,17 +534,13 @@ void update_keyboard_mouse_state(RoboGo::io::MqttClient &mqtt_client) {
         return;  // 非比赛模式直接返回，不做后续采样
     }
 
-    // Windows：相对位移由平台后端在 WM_INPUT（RAWMOUSE.lLastX/lLastY）里调用
-    //          accumulate_relative_mouse_delta 累加，与光标屏幕位置无关、不受 ClipCursor 边界限制。
     // Linux：GLFW_CURSOR_DISABLED 下 ImGui 的 MouseDelta 就是虚拟光标的相对位移，在这里按帧累加。
-#ifndef _WIN32
     const float sensitivity = g_state.mouse_sensitivity.load(std::memory_order_relaxed);
     const float scale = static_cast<float>(kMouseDeltaFixedScale);
     g_state.pending_mouse_x.fetch_add(static_cast<int64_t>(io.MouseDelta.x * sensitivity * scale),
                                       std::memory_order_relaxed);  // 累加 X 相对位移
     g_state.pending_mouse_y.fetch_add(static_cast<int64_t>(io.MouseDelta.y * sensitivity * scale),
                                       std::memory_order_relaxed);  // 累加 Y 相对位移
-#endif
     // 滚轮没有高频采样源，仍按帧取用即可（离散事件，不受帧率影响）。
     g_state.pending_mouse_z.fetch_add(static_cast<int32_t>(io.MouseWheel), std::memory_order_relaxed);  // 滚轮增量不乘灵敏度
 

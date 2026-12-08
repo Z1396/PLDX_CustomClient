@@ -20,6 +20,9 @@
 // [/pch-split]
 #include "log_panel.hpp"
 #include "ui/theme.hpp"
+
+#include <optional>
+#include <string_view>
 namespace {
 
 /**
@@ -48,12 +51,46 @@ ImU32 GetLogMarkColor(const LogEntry &log) {
     }
 }
 
-// 合并后的日志行视图：不拷贝日志内容，仅持有一条日志的指针 + 来源标签。
+// 合并后的日志行视图：不拷贝日志内容，仅持有一条日志的指针 + 来源标签与来源色。
 // 生命周期仅限 ShowLogPanel 一帧；State 里的日志数组在函数执行期间不会被改写。
 struct CombinedLogLine {
     const LogEntry *entry = nullptr;
     const char *source = nullptr;
+    ImU32 source_color = 0;
 };
+
+// 击杀行由 event_formatter 固定生成成「红3 × 蓝1」；拆成两段后可分别按阵营着色。
+struct KillLine {
+    std::string_view killer;
+    std::string_view victim;
+};
+
+/**
+ * @brief 识别「红/蓝 + 名称 × 红/蓝 + 名称」格式的击杀行。
+ * @note 只接受两段都以「红」或「蓝」开头的文本，避免把普通日志误判成击杀。
+ */
+std::optional<KillLine> ParseKillLine(const std::string &text) {
+    constexpr std::string_view separator = " × ";
+    const size_t pos = text.find(separator);
+    if (pos == std::string::npos || pos == 0) {
+        return std::nullopt;
+    }
+    const std::string_view killer(text.data(), pos);
+    const std::string_view victim(text.data() + pos + separator.size(),
+                                  text.size() - pos - separator.size());
+    const auto is_team_name = [](std::string_view name) {
+        return name.rfind("红", 0) == 0 || name.rfind("蓝", 0) == 0;
+    };
+    if (!is_team_name(killer) || !is_team_name(victim)) {
+        return std::nullopt;
+    }
+    return KillLine{killer, victim};
+}
+
+// 击杀行专用：红队名字用红、蓝队名字用蓝。
+ImU32 TeamColorOf(std::string_view name) {
+    return name.rfind("红", 0) == 0 ? RoboGo::ui::kTeamRed : RoboGo::ui::kTeamBlue;
+}
 
 }  // namespace
 
@@ -75,10 +112,10 @@ void ShowLogPanel(const State &state) {
     std::vector<CombinedLogLine> combined_logs;
     combined_logs.reserve(state.vehicle_logs.size() + state.system_logs.size());
     for (const auto &log: state.vehicle_logs) {
-        combined_logs.push_back({&log, "本车"});
+        combined_logs.push_back({&log, "本车", RoboGo::ui::kAccent});
     }
     for (const auto &log: state.system_logs) {
-        combined_logs.push_back({&log, "系统"});
+        combined_logs.push_back({&log, "系统", RoboGo::ui::kTeamBlue});
     }
     std::ranges::sort(combined_logs, [](const CombinedLogLine &lhs, const CombinedLogLine &rhs) {
         return lhs.entry->sequence < rhs.entry->sequence;
@@ -88,32 +125,59 @@ void ShowLogPanel(const State &state) {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
     ImGui::BeginChild("CombinedLogs", ImVec2(0, 0), ImGuiChildFlags_None,
                       ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar);
+    // 记录「加新内容前是否停在底部」：用户往上翻看历史时，新日志不再把视图拽回底部。
+    const float s = ImGui::GetScale();
+    const bool was_at_bottom = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 2.0f * s;
     if (combined_logs.empty()) {
         ImGui::TextColored(RoboGo::ui::V(RoboGo::ui::kTextSecondary), "暂无日志");
     } else {
         static uint64_t last_rendered_sequence = 0;
         const uint64_t newest_sequence = combined_logs.back().entry->sequence;
         ImGui::PushTextWrapPos(0.0f);
-        const float s = ImGui::GetScale();
         ImDrawList *draw_list = ImGui::GetWindowDrawList();
         for (const CombinedLogLine &line: combined_logs) {
+            const auto kill = ParseKillLine(line.entry->text);
             const ImVec4 color = GetLogTextColor(*line.entry);
             const ImVec2 cursor = ImGui::GetCursorScreenPos();
+            // 击杀行的竖标跟随击杀者阵营；普通日志仍按级别取色。
+            const ImU32 mark_color = kill.has_value()
+                                             ? RoboGo::ui::WithAlpha(TeamColorOf(kill->killer), 200)
+                                             : GetLogMarkColor(*line.entry);
             draw_list->AddRectFilled(ImVec2(cursor.x, cursor.y + 3.0f * s),
                                      ImVec2(cursor.x + 3.0f * s, cursor.y + 15.0f * s),
-                                     GetLogMarkColor(*line.entry), 1.5f * s);
+                                     mark_color, 1.5f * s);
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 10.0f * s);
-            if (line.entry->repeat_count > 1) {
-                ImGui::TextColored(color, "[%s][%s] %s  x%u", line.entry->time, line.source,
-                                   line.entry->text.c_str(), line.entry->repeat_count);
+            // 时间戳、来源、正文分三级取色：时间最弱，来源按「本车/系统」区分，正文按级别着色。
+            ImGui::TextColored(RoboGo::ui::V(RoboGo::ui::kTextTertiary), "[%s]", line.entry->time);
+            ImGui::SameLine(0.0f, 4.0f);
+            ImGui::TextColored(RoboGo::ui::V(line.source_color), "[%s]", line.source);
+            ImGui::SameLine(0.0f, 5.0f);
+            if (kill.has_value()) {
+                // 「红3 × 蓝1」：击杀者/被击杀者分别用红蓝字体，中间的 × 保持中性。
+                ImGui::TextColored(RoboGo::ui::V(TeamColorOf(kill->killer)), "%.*s",
+                                   static_cast<int>(kill->killer.size()), kill->killer.data());
+                ImGui::SameLine(0.0f, 3.0f);
+                ImGui::TextColored(RoboGo::ui::V(RoboGo::ui::kTextSecondary), "×");
+                ImGui::SameLine(0.0f, 3.0f);
+                ImGui::TextColored(RoboGo::ui::V(TeamColorOf(kill->victim)), "%.*s",
+                                   static_cast<int>(kill->victim.size()), kill->victim.data());
+                if (line.entry->repeat_count > 1) {
+                    ImGui::SameLine(0.0f, 5.0f);
+                    ImGui::TextColored(RoboGo::ui::V(RoboGo::ui::kTextTertiary), "x%u",
+                                       line.entry->repeat_count);
+                }
+            } else if (line.entry->repeat_count > 1) {
+                ImGui::TextColored(color, "%s  x%u", line.entry->text.c_str(), line.entry->repeat_count);
             } else {
-                ImGui::TextColored(color, "[%s][%s] %s", line.entry->time, line.source,
-                                   line.entry->text.c_str());
+                ImGui::TextColored(color, "%s", line.entry->text.c_str());
             }
         }
         ImGui::PopTextWrapPos();
         if (newest_sequence != last_rendered_sequence) {
-            ImGui::SetScrollHereY(1.0f);
+            // 首帧或原本就在底部时才跟随滚动；正在上翻阅读时不打断。
+            if (last_rendered_sequence == 0 || was_at_bottom) {
+                ImGui::SetScrollHereY(1.0f);
+            }
             last_rendered_sequence = newest_sequence;
         }
     }

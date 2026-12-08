@@ -328,8 +328,12 @@ bool ShowMainWindow(const State &state,  // 全局状态快照(各面板只读�
     ShowRobotStatusPanel(state);
 
     // 左侧事件流：从队伍条下方开始，到本车卡上方结束，宽度与队伍条一致。
+    // 高度只占可用空间的一半：原来铺满整列，长串日志在照片/录像里过于抢眼；
+    // 保底 140px，同时不超过可用高度，避免小窗口下压到本车卡。
     const float left_panel_top = hud_top_area;
-    const float left_panel_height = std::max(0.0f, self_card_top - left_panel_top - 8.0f * ui_scale);
+    const float left_panel_available = std::max(0.0f, self_card_top - left_panel_top - 8.0f * ui_scale);
+    const float left_panel_height = std::min(left_panel_available,
+                                             std::max(140.0f * ui_scale, left_panel_available * 0.5f));
     ImGui::SetNextWindowPos(ImVec2(side_margin, left_panel_top), ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2(300.0f * ui_scale, left_panel_height), ImGuiCond_Always);
     ShowLogPanel(state);

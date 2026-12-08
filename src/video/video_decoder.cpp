@@ -40,21 +40,6 @@ const char *DecoderName(const VideoCodec codec) {
     return nullptr;
 }
 
-#ifdef _WIN32
-bool CodecSupportsD3d11va(const AVCodec *codec) {
-    if (codec == nullptr) return false;
-    for (int index = 0;; ++index) {
-        const AVCodecHWConfig *config = avcodec_get_hw_config(codec, index);
-        if (config == nullptr) break;
-        if ((config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) != 0 &&
-            config->device_type == AV_HWDEVICE_TYPE_D3D11VA) {
-            return true;
-        }
-    }
-    return false;
-}
-#endif
-
 }  // namespace
 
 VideoDecoder::VideoDecoder(const FrameCallback &frame_callback,
@@ -249,31 +234,9 @@ bool VideoDecoder::OpenCodec(const VideoCodec codec, const bool software_only) {
     bool opened = false;
 
     if (codec == VideoCodec::Hevc && !software_only) {
-#ifdef _WIN32
-        if (CodecSupportsD3d11va(generic) &&
-            av_hwdevice_ctx_create(&hw_device_context, AV_HWDEVICE_TYPE_D3D11VA,
-                                   nullptr, nullptr, 0) >= 0) {
-            AVCodecContext *context = avcodec_alloc_context3(generic);
-            if (context != nullptr) {
-                context->hw_device_ctx = av_buffer_ref(hw_device_context);
-                context->flags |= AV_CODEC_FLAG_LOW_DELAY;
-                context->flags2 |= AV_CODEC_FLAG2_FAST;
-                if (avcodec_open2(context, generic, nullptr) >= 0) {
-                    av_codec_context = context;
-                    opened_decoder_name_ = generic->name;
-                    is_hardware_decoder_ = true;
-                    opened = true;
-                } else {
-                    avcodec_free_context(&context);
-                }
-            }
-        }
-#endif
-        if (!opened) {
-            if (const AVCodec *cuvid = avcodec_find_decoder_by_name("hevc_cuvid");
-                cuvid != nullptr && open_context(cuvid, true)) {
-                opened = true;
-            }
+        if (const AVCodec *cuvid = avcodec_find_decoder_by_name("hevc_cuvid");
+            cuvid != nullptr && open_context(cuvid, true)) {
+            opened = true;
         }
     }
 
@@ -293,8 +256,7 @@ bool VideoDecoder::OpenCodec(const VideoCodec codec, const bool software_only) {
 
     packet = av_packet_alloc();
     decoded_frame = av_frame_alloc();
-    transfer_frame = av_frame_alloc();
-    if (packet == nullptr || decoded_frame == nullptr || transfer_frame == nullptr) {
+    if (packet == nullptr || decoded_frame == nullptr) {
         CloseCodec();
         SetError("分配 AVPacket/AVFrame 失败");
         return false;
@@ -358,8 +320,7 @@ void VideoDecoder::CloseCodec() {
     if (av_codec_context != nullptr) avcodec_free_context(&av_codec_context);
     if (packet != nullptr) av_packet_free(&packet);
     if (decoded_frame != nullptr) av_frame_free(&decoded_frame);
-    if (transfer_frame != nullptr) av_frame_free(&transfer_frame);
-    if (hw_device_context != nullptr) av_buffer_unref(&hw_device_context);
+    if (decoded_frame != nullptr) av_frame_free(&decoded_frame);
     is_available_ = false;
     is_hardware_decoder_ = false;
     perf::RecordPipelineState(codec_, config_.codec_mode, false, true);
@@ -401,21 +362,8 @@ bool VideoDecoder::ReinitializeWithSoftwareDecoder() {
 }
 
 void VideoDecoder::HandleDecodedFrame(const std::chrono::steady_clock::time_point reassembled_at) {
-    if (decoded_frame->format == AV_PIX_FMT_D3D11) {
-        av_frame_unref(transfer_frame);
-        if (av_hwframe_transfer_data(transfer_frame, decoded_frame, 0) < 0) {
-            perf::AddVideoCounter(VideoCounter::DecodeErrors);
-            SPDLOG_ERROR("D3D11 解码帧拷回系统内存失败");
-            av_frame_unref(decoded_frame);
-            return;
-        }
-        perf::RecordDecodedFrame(reassembled_at);
-        if (frame_callback) frame_callback(transfer_frame, reassembled_at);
-        av_frame_unref(transfer_frame);
-    } else {
-        perf::RecordDecodedFrame(reassembled_at);
-        if (frame_callback) frame_callback(decoded_frame, reassembled_at);
-    }
+    perf::RecordDecodedFrame(reassembled_at);
+    if (frame_callback) frame_callback(decoded_frame, reassembled_at);
     av_frame_unref(decoded_frame);
 }
 

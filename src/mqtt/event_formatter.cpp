@@ -52,9 +52,9 @@ std::string FormatEventText(const Event &event) {
         case 1: {  // 击杀事件：协议规定「参数 1 = 被击杀者，参数 2 = 击杀者」，如 "1,101" 表示 101 击毁 1
             const auto parts = SplitByComma(event.param());
             if (parts.has_value()) {
-                // 注意顺序：first 是被击杀者，second 才是击杀者。原来这里写反了，
-                // 会把"蓝方英雄击毁红方英雄"显示成"红方英雄击毁蓝方英雄"。
-                text = GetRobotName(parts->second) + " 击杀了 " + GetRobotName(parts->first);
+                // 注意顺序：first 是被击杀者，second 才是击杀者。用「×」代替「击杀了」，
+                // 例：蓝1 × 红1，既短又符合击杀流的阅读习惯。
+                text = GetRobotName(parts->second) + " × " + GetRobotName(parts->first);
             } else {
                 text = "击杀事件: " + event.param();  // 参数格式不符合预期（没有逗号）时原样附上
             }
@@ -64,11 +64,11 @@ std::string FormatEventText(const Event &event) {
             const std::string &param = event.param();
             std::string target_name;
             if (param == "11") {
-                target_name = "红方前哨站";
+                target_name = "红前哨";
             } else if (param == "111") {
-                target_name = "蓝方前哨站";
+                target_name = "蓝前哨";
             } else {
-                target_name = "前哨站" + param;  // 未知 ID 时附上原始值，便于排查
+                target_name = "前哨" + param;  // 未知 ID 时附上原始值，便于排查
             }
             text = target_name + "被摧毁";
             break;
@@ -76,79 +76,79 @@ std::string FormatEventText(const Event &event) {
         case 3: {  // 大能量机关激活成功（参数形如 "10,9.6"：激活臂数,平均环数）
             const auto parts = SplitByComma(event.param());
             if (parts.has_value()) {
-                text = "大能量机关激活成功: " + parts->first + "个灯臂，平均环数" + parts->second;
+                text = "大能量机关: " + parts->first + " 臂 / " + parts->second + " 环";
             } else {
-                text = "大能量机关激活: " + event.param();
+                text = "大能量机关: " + event.param();
             }
             break;
         }
         case 4: {  // 能量机关进入已激活状态（1 小能量机关，2 大能量机关）
             const std::string &param = event.param();
             if (param == "1") {
-                text = "小能量机关已激活";
+                text = "小能量机关激活";
             } else if (param == "2") {
-                text = "大能量机关已激活";
+                text = "大能量机关激活";
             } else {
-                text = "能量机关已激活: " + param;
+                text = "能量机关激活: " + param;
             }
             break;
         }
         case 5: {  // R 前哨阵地改变控制状态（1 红临时 / 2 红完全 / 3 蓝临时 / 4 蓝完全）
             const std::string &param = event.param();
             std::string state_name;
-            if (param == "1") state_name = "红方临时控制";
-            else if (param == "2") state_name = "红方完全控制";
-            else if (param == "3") state_name = "蓝方临时控制";
-            else if (param == "4") state_name = "蓝方完全控制";
-            else state_name = "未知状态(" + param + ")";
-            text = "R 前哨阵地控制状态变更: " + state_name;
+            if (param == "1") state_name = "红临时";
+            else if (param == "2") state_name = "红完全";
+            else if (param == "3") state_name = "蓝临时";
+            else if (param == "4") state_name = "蓝完全";
+            else state_name = "未知(" + param + ")";
+            text = "红前哨: " + state_name;
             break;
         }
         case 6: {  // B 前哨阵地改变控制状态（参数含义与 case 5 相同）
             const std::string &param = event.param();
             std::string state_name;
-            if (param == "1") state_name = "红方临时控制";
-            else if (param == "2") state_name = "红方完全控制";
-            else if (param == "3") state_name = "蓝方临时控制";
-            else if (param == "4") state_name = "蓝方完全控制";
-            else state_name = "未知状态(" + param + ")";
-            text = "B 前哨阵地控制状态变更: " + state_name;
+            if (param == "1") state_name = "红临时";
+            else if (param == "2") state_name = "红完全";
+            else if (param == "3") state_name = "蓝临时";
+            else if (param == "4") state_name = "蓝完全";
+            else state_name = "未知(" + param + ")";
+            text = "蓝前哨: " + state_name;
             break;
         }
         case 7: {  // R 基地阵地改变控制方（1 红完全 / 2 蓝临时）
             const std::string &param = event.param();
             if (param == "1") {
-                text = "R 基地阵地控制方变更: 红方完全控制";
+                text = "红基地: 红完全";
             } else if (param == "2") {
-                text = "R 基地阵地控制方变更: 蓝方临时控制";
+                text = "红基地: 蓝临时";
             } else {
-                text = "R 基地阵地控制方变更: 未知状态(" + param + ")";
+                text = "红基地: 未知(" + param + ")";
             }
             break;
         }
         case 8: {  // B 基地阵地改变控制方（1 蓝完全 / 2 红临时）
             const std::string &param = event.param();
             if (param == "1") {
-                text = "B 基地阵地控制方变更: 蓝方完全控制";
+                text = "蓝基地: 蓝完全";
             } else if (param == "2") {
-                text = "B 基地阵地控制方变更: 红方临时控制";
+                text = "蓝基地: 红临时";
             } else {
-                text = "B 基地阵地控制方变更: 未知状态(" + param + ")";
+                text = "蓝基地: 未知(" + param + ")";
             }
             break;
         }
         case 9: {  // 飞镖命中（第一个参数命中方：1 红 / 2 蓝；第二个参数命中目标）
             const auto parts = SplitByComma(event.param());
             if (parts.has_value()) {
-                const std::string side_name = (parts->first == "1") ? "红方" : "蓝方";
+                const std::string side_name = (parts->first == "1") ? "红" : "蓝";
                 const std::string &target = parts->second;
 
                 std::string target_name;
-                if (target == "1") target_name = "前哨站";
-                else if (target == "2") target_name = "基地固定目标";
-                else if (target == "3") target_name = "基地随机固定目标";
-                else if (target == "4") target_name = "基地随机移动目标";
-                else if (target == "5") target_name = "基地末端移动目标";
+                if (target == "1") target_name = "前哨";
+                else if (target == "2") target_name = "基地固定";
+                else if (target == "3") target_name = "基地随机固定";
+                else if (target == "4") target_name = "基地随机移动";
+                else if (target == "5") target_name = "基地末端移动";
                 else target_name = "目标" + target;
 
                 text = side_name + "飞镖命中" + target_name;
@@ -158,19 +158,19 @@ std::string FormatEventText(const Event &event) {
             break;
         }
         case 10:  // 对方飞镖闸门开启（无参数）
-            text = "对方飞镖闸门开启";
+            text = "敌方飞镖闸门开启";
             break;
         case 11:  // 基地遭到攻击（无参数，每次触发有 5s 内置冷却）
-            text = "基地遭到攻击";
+            text = "我方基地遭攻击";
             break;
         case 12:  // 对方前哨站停转（无参数）
-            text = "对方前哨站停转";
+            text = "敌方前哨停转";
             break;
         case 13:  // 对方基地护甲展开（无参数）
-            text = "对方基地护甲展开";
+            text = "敌方基地护甲展开";
             break;
         case 14:  // 重装战亡临时激活，进入强制退出缓冲期（无参数）
-            text = "重装战亡临时激活，进入强制退出缓冲期";
+            text = "重装战亡，进入强制退出缓冲";
             break;
         case 15: {  // 装配结果（0 成功 ~ 8 缓冲期到期强制结束）
             const std::string &param = event.param();
@@ -185,17 +185,41 @@ std::string FormatEventText(const Event &event) {
             else if (param == "7") result_name = "完成装配但结算时未检测到有能量单元";
             else if (param == "8") result_name = "缓冲期到期，装配流程强制结束";
             else result_name = "未知结果(" + param + ")";
-            text = "装配结果: " + result_name;
+            text = "装配: " + result_name;
             break;
         }
         case 16:  // 重装成功安装模块化 42mm 发射机构（无参数）
-            text = "重装机器人成功安装模块化42mm发射机构";
+            text = "重装安装 42mm 发射机构";
             break;
         default:  // 未识别的事件 ID：打印 ID 与原始参数，便于后续补全处理
             text = "未知事件: ID=" + std::to_string(event.event_id()) + ", 参数=" + event.param();
             break;
     }
     return text;
+}
+
+/**
+ * @brief 事件写入系统日志时的级别（0 INFO / 1 WARNING / 2 ERROR）。
+ * @note 摧毁、飞镖命中、基地攻击、重装战亡用红色；控制权、装配、护甲、42mm 等用琥珀色；
+ *       普通击杀与能量机关保持 INFO。日志面板据此着色，重要事件不用逐字读也能定位。
+ */
+int EventLogLevel(const uint32_t event_id) {
+    switch (event_id) {
+        case 2:   // 前哨站被摧毁
+        case 9:   // 飞镖命中
+        case 11:  // 基地遭到攻击
+        case 14:  // 重装战亡进入缓冲期
+            return 2;
+        case 5: case 6: case 7: case 8:  // 阵地控制权变更
+        case 10:                         // 敌方飞镖闸门开启
+        case 12:                         // 敌方前哨停转
+        case 13:                         // 敌方基地护甲展开
+        case 15:                         // 装配结果
+        case 16:                         // 42mm 安装成功
+            return 1;
+        default:                         // 击杀、能量机关等
+            return 0;
+    }
 }
 
 /**

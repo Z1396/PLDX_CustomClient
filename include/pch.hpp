@@ -1,7 +1,7 @@
 #pragma once
 // 全局预编译头：只保留高频、稳定的 STL 与 spdlog。
 // 第三方重头(boost/asio、async_mqtt、protobuf、FFmpeg、stb、readerwriterqueue、
-// windows/D3D12、GLFW/Vulkan、ImGui 及后端)已按模块显式 include 到各源文件，
+// GLFW/Vulkan、ImGui 及后端)已按模块显式 include 到各源文件，
 // 见源码中的 [pch-split] 标记。这样单 TU 的 preamble 明显变小，IDE 解析/跳转更快。
 // this remove unused-includes warning in clangd
 // see: https://github.com/include-what-you-use/include-what-you-use/blob/master/docs/IWYUPragmas.md#iwyu-pragma-begin_exportsend_exports
@@ -52,15 +52,6 @@
 #include <spdlog/spdlog.h>
 // 下列宏是纯 #define（零预处理体积），保留在 PCH 中可保证在所有 TU 里最先生效，
 // 避免各模块 include 顺序不同导致 API/实现差异。
-// WIN32_LEAN_AND_MEAN：阻止 windows.h 抢先引入旧的 WinSock.h，
-// 否则 boost/asio 后续引入 winsock2.h 时会报 "WinSock.h has already been included"。
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-// NOMINMAX：阻止 windows.h 定义 min/max 宏，否则 std::max/std::min 会被替换而编译失败。
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
 #ifndef BOOST_ASIO_NO_DEPRECATED
 #define BOOST_ASIO_NO_DEPRECATED
 #endif

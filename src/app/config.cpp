@@ -15,21 +15,15 @@ constexpr std::string_view kMqttServerKey = "mqtt_server";
 constexpr std::string_view kRadarWireFormatKey = "radar_wire_format";
 
 /**
- * @brief 解析用户配置目录（不存在则按平台约定推导）。
+ * @brief 解析用户配置目录（不存在则按 XDG 约定推导）。
  */
 std::filesystem::path ResolveConfigDirectory() {
-#ifdef _WIN32
-    if (const char *app_data = std::getenv("APPDATA"); app_data != nullptr && app_data[0] != '\0') {  // Windows 标准漫游目录
-        return std::filesystem::path(app_data) / "RoboGo";  // 例如 C:/Users/xxx/AppData/Roaming/RoboGo
-    }
-#else
     if (const char *xdg_config = std::getenv("XDG_CONFIG_HOME"); xdg_config != nullptr && xdg_config[0] != '\0') {  // XDG 规范优先
         return std::filesystem::path(xdg_config) / "robogo";  // 例如 ~/.config/robogo
     }
     if (const char *home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {  // 退回 ~/.config
         return std::filesystem::path(home) / ".config" / "robogo";  // 常见 Linux 布局
     }
-#endif
     return std::filesystem::current_path();  // 兜底：当前工作目录（不会因为取不到环境变量而失败）
 }
 

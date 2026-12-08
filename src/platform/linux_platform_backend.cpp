@@ -1,21 +1,20 @@
 // linux_platform_backend.cpp —— 平台抽象层的 Linux 实现：基于 GLFW 窗口 + Vulkan 设备/交换链/纹理，
-// 实现纹理上传(Vulkan)、交换链重建、游戏输入捕获切换等，对外行为与 Windows 后端保持一致。
-#ifndef _WIN32
+// 实现纹理上传(Vulkan)、交换链重建、游戏输入捕获切换等。
 
 // [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include "imgui.h"
-#ifndef _WIN32
 #ifndef GLFW_INCLUDE_VULKAN
 #define GLFW_INCLUDE_VULKAN  // 让 GLFW 头同时引入 Vulkan 头
 #endif
 #include <GLFW/glfw3.h>
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_vulkan.h"
-#endif
 // [/pch-split]
 #include "platform/platform_backend.hpp"  // 包含平台后端抽象接口声明（PlatformBackend 基类、TextureView、TextureSlot 等）
 #include "app/imgui_setup.hpp"  // 包含 ImGui 通用初始化与字体加载函数声明
 #include "logging/logging.hpp"  // 包含 spdlog 日志宏，用于输出运行期诊断信息
+
+#include <cstdlib>  // std::getenv：检测 WSL/WSLg 环境
 // 在调试版本中开启 Vulkan 调试报告（用于捕获验证层告警/错误）。
 #ifdef _DEBUG
 #define APP_USE_VULKAN_DEBUG_REPORT  // 调试构建下定义该宏，开启 Vulkan 调试报告
@@ -24,6 +23,20 @@
 // 匿名命名空间 —— 仅本编译单元可见的实现细节：视频纹理结构体、LinuxPlatformBackend 类定义及所有 Vulkan/GLFW
 // 辅助工具函数（如扩展查询、内存类型选择、实例/交换链创建等）；不对外暴露，避免污染全局符号。
 namespace {
+
+// WSLg 下 GLFW 会走 Wayland，而 Wayland 不提供服务端装饰：GLFW 只画一圈浅灰边条和标题条，
+// 没有关闭按钮。检测到 WSLg 且 XWayland 可用（DISPLAY 非空）时，在 glfwInit 前强制选 X11，
+// 由 WSLg 提供正常的系统标题栏。非 WSL 环境保持 GLFW 的自动选择，不改变真实 Linux 桌面的行为。
+bool ShouldForceX11ForWsl() {
+    const char *distro = std::getenv("WSL_DISTRO_NAME");
+    const char *interop = std::getenv("WSL_INTEROP");
+    const char *wayland = std::getenv("WAYLAND_DISPLAY");
+    const char *display = std::getenv("DISPLAY");
+    const bool is_wsl = (distro != nullptr && distro[0] != '\0')
+                        || (interop != nullptr && interop[0] != '\0');
+    return is_wsl && wayland != nullptr && wayland[0] != '\0'
+           && display != nullptr && display[0] != '\0';
+}
 
 // LinuxVideoTexture —— 单张视频纹理：Vulkan 图像、图像视图、显存、ImGui 描述符集与尺寸状态。
 struct LinuxVideoTexture {
@@ -38,6 +51,11 @@ struct LinuxVideoTexture {
 
 // LinuxDynamicTextureSet —— 双缓冲视频纹理集合：轮换使用两张纹理避免上传与渲染相互阻塞。
 struct LinuxDynamicTextureSet {
+    // 为什么用array而不是vector？
+    // 1. array 是固定大小的，编译时即可知道内存布局，而 vector 是动态大小的，运行时才知道。
+    // 2. array 是连续存储的，而 vector 是非连续存储的，导致内存访问效率低。
+    // 3. array 是类型安全的，而 vector 是类型不安全的，导致运行时错误。
+    // 因此，这里用 array 而不是 vector。
     std::array<LinuxVideoTexture, 2> textures;  // 两张轮换使用的视频纹理（双缓冲）
     int current_index = 0;  // 当前用于渲染显示的那张纹理下标
     int next_index = 1;  // 下一帧待写入上传数据的纹理下标
@@ -61,10 +79,21 @@ public:  // 以下为 PlatformBackend 接口的公开实现
      */
     bool Initialize() override {
         // 设置 GLFW 错误回调并初始化 GLFW 库。
+        // glfwSetErrorCallback：设置 GLFW 全局错误回调函数，用于处理 GLFW 错误。如果触发错误回调，会终止程序执行。
         glfwSetErrorCallback(GlfwErrorCallback);  // 设置 GLFW 全局错误回调
+        // WSLg 的 Wayland 装饰只有浅灰边条、没有关闭按钮；在 glfwInit 前把平台锁定为 X11。
+        const bool force_x11 = ShouldForceX11ForWsl();
+        if (force_x11) {
+            // glfwInitHint：设置 GLFW 初始化提示，用于指定平台、窗口类型等。
+            // GLFW_PLATFORM_X11：强制 GLFW 使用 X11 平台，而不是 Wayland。
+            glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_X11);
+        }
         if (!glfwInit()) {  // 初始化 GLFW 库，失败则无法继续
             SPDLOG_CRITICAL("glfwInit失败");  // 记录 GLFW 初始化失败
             return false;  // 初始化失败，终止
+        }
+        if (force_x11) {
+            SPDLOG_INFO("检测到 WSLg：已强制 GLFW 使用 X11（XWayland），恢复系统标题栏与关闭按钮");
         }
 
         // 告知 GLFW 不使用 OpenGL（由 Vulkan 自行管理图形 API），并按主显示器缩放创建窗口尺寸。
@@ -268,6 +297,8 @@ public:  // 以下为 PlatformBackend 接口的公开实现
                 return UploadDynamicTexture(udp_video_textures_, frame);  // UDP 视频走双缓冲动态纹理上传
             case RoboGo::app::TextureSlot::MiniMap:  // 小地图槽
                 return UploadStaticTexture(mini_map_texture_, frame.buffer.data(), frame.width, frame.height);  // 小地图内容变化不频繁，走静态纹理上传
+            case RoboGo::app::TextureSlot::MiniMapTerrain:  // 地形叠层只接受已解码图像
+                return false;  // 视频帧不能写入地形叠层纹理，明确拒绝
         }
         return false;  // 未知槽位或不支持，返回失败
     }  // 结束 UploadTexture（视频帧重载）
@@ -1033,13 +1064,11 @@ private:  // 以下为内部实现细节，不对外暴露
 namespace RoboGo::platform {  // 进入平台命名空间，声明工厂函数
 
 /**
- * @brief 平台后端工厂函数，创建 Linux 平台对应的后端实例（Linux 构建下返回 LinuxPlatformBackend）。
- * @note 思路：返回基类 unique_ptr 以隐藏具体实现；Windows 构建由 windows_platform_backend.cpp 提供同名函数，主程序只依赖本接口，从而实现跨平台同源代码。
+ * @brief 平台后端工厂函数，创建 Linux 平台对应的后端实例。
+ * @note 思路：返回基类 unique_ptr 以隐藏具体实现，主程序只依赖本接口。
  */
 std::unique_ptr<PlatformBackend> CreatePlatformBackend() {
     return std::make_unique<LinuxPlatformBackend>();  // 构造 Linux 后端并以基类指针返回
 }
 
 }  // namespace RoboGo::platform
-
-#endif

@@ -123,7 +123,7 @@ void DrawRoster(const State &state, ImDrawList *dl, const ImVec2 p, const float 
         if (!hp.known || hp.hp > 0) ++alive;
     }
     char right[32];
-    std::snprintf(right, sizeof(right), "%d / 4 在线", alive);
+    std::snprintf(right, sizeof(right), "%d / 4 存活", alive);
     SectionLabel(dl, p, width, c, ally ? "我方阵容" : "敌方阵容", right);
 
     const float block_w = (width - kUnitGap * s) * 0.5f;

@@ -67,6 +67,29 @@ inline constexpr int kRobotTypeToSlot[9] = {
     -1,  // 8：飞镖
 };
 
+// 2027 机器人基础最大血量：GlobalUnitStatus 只给当前血量，血条比例需要规则值兜底。
+// 1 号重装基础 400，科技核心 1/2/3 级依次提升到 450/500/600；3/4 步兵 250；6 空中 250；7 哨兵 600。
+// 注意：这是显示兜底值，若官方规则数值调整，只需改这一处。
+inline constexpr std::array<uint32_t, 9> kRobotTypeBaseMaxHp = {
+    0,    // 0：无效编号
+    400,  // 1：重装（基础值，随科技核心提升）
+    0,    // 2：保留位
+    250,  // 3：步兵
+    250,  // 4：步兵
+    0,    // 5：废弃步兵
+    250,  // 6：空中系统
+    600,  // 7：哨兵
+    0,    // 8：飞镖
+};
+
+// 重装最大血量随己方科技核心等级提升；敌方科技等级不可见，只能用观测到的最大值。
+inline constexpr uint32_t HeavyMaxHpForTechLevel(const uint32_t tech_level) {
+    if (tech_level >= 3) return 600;
+    if (tech_level == 2) return 500;
+    if (tech_level == 1) return 450;
+    return 400;
+}
+
 // 兵种展示名：三个界面各用一种写法，但「叫什么」只在这里定义一次。
 //   slot_name  —— 顶部状态栏在编号后显示（如 "3 步兵"）
 //   standalone —— 指挥台卡片 / 登录身份按钮（如 "3号步兵"）
@@ -89,8 +112,8 @@ inline constexpr std::array<RobotTypeInfo, 9> kRobotTypes = {{
         {"雷达", "雷达", "雷达"},
 }};
 
-// 把协议里的 robot_id 文本（如 "1" / "101" / "11"）翻译成「红方/蓝方 + 兵种」中文名。
-// 非法输入返回 "未知机器人"；无法识别的兵种编号返回「红方12号」这类兜底文案。
+// 把协议里的 robot_id 文本（如 "1" / "101" / "11"）翻译成日志用短名：
+// 「红1 / 红3 / 蓝3 / 红基地 / 红前哨」。非法输入返回 "未知机器人"。
 std::string GetRobotName(const std::string &robot_id);
 
 }  // namespace RoboGo::app::robot_registry

@@ -1,4 +1,4 @@
-[broker] 监听 127.0.0.1:34875，等 RoboGo 连接……
+[broker] 监听 127.0.0.1:38073，等 RoboGo 连接……
 RoboGo 本地假数据源 / 模拟裁判系统（2027 协议全量）。
 
 用途
@@ -46,9 +46,9 @@ RoboGo 本地假数据源 / 模拟裁判系统（2027 协议全量）。
              不需要启动客户端也能验证指令闭环
     q       退出
 
-[broker] TCP 接入 127.0.0.1:33734（等待 CONNECT）
-[broker] 断开 clientID=<unknown> addr=127.0.0.1:33734
-[broker] TCP 接入 127.0.0.1:33738（等待 CONNECT）
+[broker] TCP 接入 127.0.0.1:33762（等待 CONNECT）
+[broker] 断开 clientID=<unknown> addr=127.0.0.1:33762
+[broker] TCP 接入 127.0.0.1:33770（等待 CONNECT）
 [broker] CONNECT clientID=3 -> CONNACK
 [broker] SUBSCRIBE clientID=3 topic=Buff QoS=1
 [broker] SUBSCRIBE clientID=3 topic=CustomByteBlock QoS=1
@@ -74,4 +74,4 @@ RoboGo 本地假数据源 / 模拟裁判系统（2027 协议全量）。
 [broker] SUBSCRIBE clientID=3 topic=SentryStatusSync QoS=1
 [broker] SUBSCRIBE clientID=3 topic=TechCoreMotionStateSync QoS=1
 [broker] SUBSCRIBE clientID=3 共 23 项 -> SUBACK(granted=[1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1])
-[broker] 断开 clientID=3 addr=127.0.0.1:33738
+[broker] 断开 clientID=3 addr=127.0.0.1:33770

@@ -1,20 +1,15 @@
 # 破浪笃行战队 · RoboMaster 2027 赛季自定义终端
 
-2027 赛季自定义终端：C++23 / ImGui / D3D12（Linux 用 Vulkan）/ FFmpeg / async_mqtt + Protobuf，
+2027 赛季自定义终端：C++23 / ImGui / Vulkan / FFmpeg / async_mqtt + Protobuf，
 接入裁判系统 MQTT 比赛数据与 UDP 图传，提供操作手 HUD、综合指挥台、战术地图与键鼠上报。
 
 > 规则提示：2026 版制作规范 S87/S88 明确要求「自定义客户端等运算平台必须使用开源操作系统，
 > 不得使用 Windows/macOS」；2027 版 S60 表述有调整，但赛场部署仍按裸 Linux 准备。
-> Windows 只作为开发机，不参与赛场运行。
+> 本项目仅支持 Linux。
 
 ## 自定义终端使用方法
 
 ### 一、准备环境
-
-Windows（开发机，clang-cl + Ninja）：
-
-1. 安装 CMake、Ninja，以及 LLVM（clang-cl）或 MSVC 生成工具
-2. 第三方依赖已随仓库放在 `3rdparty_downloads/`，离线即可配置，无需联网
 
 Ubuntu 24.04（赛场运行 / Linux 构建）：
 
@@ -29,25 +24,20 @@ GLFW 由 `3rdparty_downloads/glfw` 编译，不依赖系统 `libglfw-dev`。
 ### 二、编译代码
 
 ```sh
-# Windows
-cmake --preset release && cmake --build --preset release
-
-# Linux
 cmake --preset linux-release && cmake --build --preset linux-release
 ```
 
-Windows / Linux 一键编译运行脚本（自动选择对应 preset）：
+一键编译运行脚本：
 
 ```sh
-python build.py                     # 构建并运行（Linux 用 python3）
-python build.py --release --no-run  # 只构建
+python3 build.py                     # 构建并运行
+python3 build.py --release --no-run  # 只构建
 ```
 
 ### 三、运行程序
 
 ```sh
-build\release\RoboGo.exe        # Windows
-./build/linux-release/RoboGo    # Linux
+./build/linux-release/RoboGo
 ```
 
 Linux 上单元测试与协议自检：
@@ -67,7 +57,7 @@ python3 tools/mock_rm_server.py --selftest
 | `--capture off\|mqtt\|all` | 抓包档位，赛场建议 `off` 或 `mqtt` |
 | `--video_port 3334` | 图传 UDP 端口 |
 
-本地联调：`python tools/mock_rm_server.py --robot-id 3`，再启动 `RoboGo.exe --dev`。
+本地联调：`python3 tools/mock_rm_server.py --robot-id 3`，再启动 `./build/linux-release/RoboGo --dev`。
 抓包复盘：`python tools/mock_rm_server.py --replay logs/<会话>/network_capture.bin`（只回放 MQTT 下行）。
 快捷键：`F12` 性能浮层、`F3` 协议调试页、`F5` 盲操模式、`M` 地形分层、`I` 图传反转、`F1` 重装装配浮层、`Esc` 比赛模式切换。
 

@@ -12,34 +12,32 @@
 # 时未开 PIC，这里只对 protobuf/utf8/absl 目标打开 POSITION_INDEPENDENT_CODE，
 # 不修改任何源码或协议。
 # ---------------------------------------------------------------------------
-if(NOT WIN32)
-    function(_rm2027_enable_pic_for_subtree directory)
-        get_property(_targets DIRECTORY "${directory}" PROPERTY BUILDSYSTEM_TARGETS)
-        foreach(_target IN LISTS _targets)
-            if(NOT TARGET "${_target}")
-                continue()
-            endif()
-            get_target_property(_type "${_target}" TYPE)
-            if(_type STREQUAL "STATIC_LIBRARY" OR _type STREQUAL "OBJECT_LIBRARY")
-                string(TOLOWER "${_target}" _lower_name)
-                if(_lower_name MATCHES "protobuf" OR _lower_name MATCHES "absl"
-                   OR _lower_name MATCHES "utf8")
-                    get_target_property(_alias "${_target}" ALIASED_TARGET)
-                    if(_alias)
-                        set_target_properties("${_alias}" PROPERTIES POSITION_INDEPENDENT_CODE ON)
-                    else()
-                        set_target_properties("${_target}" PROPERTIES POSITION_INDEPENDENT_CODE ON)
-                    endif()
+function(_rm2027_enable_pic_for_subtree directory)
+    get_property(_targets DIRECTORY "${directory}" PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(_target IN LISTS _targets)
+        if(NOT TARGET "${_target}")
+            continue()
+        endif()
+        get_target_property(_type "${_target}" TYPE)
+        if(_type STREQUAL "STATIC_LIBRARY" OR _type STREQUAL "OBJECT_LIBRARY")
+            string(TOLOWER "${_target}" _lower_name)
+            if(_lower_name MATCHES "protobuf" OR _lower_name MATCHES "absl"
+               OR _lower_name MATCHES "utf8")
+                get_target_property(_alias "${_target}" ALIASED_TARGET)
+                if(_alias)
+                    set_target_properties("${_alias}" PROPERTIES POSITION_INDEPENDENT_CODE ON)
+                else()
+                    set_target_properties("${_target}" PROPERTIES POSITION_INDEPENDENT_CODE ON)
                 endif()
             endif()
-        endforeach()
-        get_property(_subdirs DIRECTORY "${directory}" PROPERTY SUBDIRECTORIES)
-        foreach(_subdir IN LISTS _subdirs)
-            _rm2027_enable_pic_for_subtree("${_subdir}")
-        endforeach()
-    endfunction()
-    _rm2027_enable_pic_for_subtree("${CMAKE_BINARY_DIR}")
-endif()
+        endif()
+    endforeach()
+    get_property(_subdirs DIRECTORY "${directory}" PROPERTY SUBDIRECTORIES)
+    foreach(_subdir IN LISTS _subdirs)
+        _rm2027_enable_pic_for_subtree("${_subdir}")
+    endforeach()
+endfunction()
+_rm2027_enable_pic_for_subtree("${CMAKE_BINARY_DIR}")
 
 set(RM2027_SDK_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include")
 set(RM2027_SDK_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -156,10 +154,8 @@ elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
 endif()
 
 # 只导出 rm_client_* 符号，静态依赖（protobuf/absl/Boost）不进入动态符号表。
-if(NOT WIN32)
-    target_link_options(rm2027_c PRIVATE
-        "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/rm2027_c.map")
-endif()
+target_link_options(rm2027_c PRIVATE
+    "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/rm2027_c.map")
 
 # ---------------------------------------------------------------------------
 # 示例：只包含公开头文件。

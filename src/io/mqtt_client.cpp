@@ -566,8 +566,8 @@ struct RoundContext {
                && !EndpointChangedSince(round.endpoint_revision_snapshot)) {
             // 关键：这里用 as_tuple 而不是 use_awaitable。
             // 链路断开时 use_awaitable 会抛 boost::system::system_error，
-            // 而实测"抛异常 + 栈展开"这条路径在 Windows 上会触发访问冲突（0xC0000005）。
-            // 改成 as_tuple 后错误码直接作为返回值，全程不产生异常，断线可以平滑走到重连。
+            // 异常栈展开会让断线处理变复杂；改用 as_tuple 后错误码直接作为返回值，
+            // 全程不产生异常，断线可以平滑走到重连。
             auto [recv_ec, pv_opt] = co_await client->async_recv(
                     boost::asio::as_tuple(boost::asio::use_awaitable));
             if (recv_ec) {  // 收包失败：对端关闭 / 连接被复位 / 心跳超时
@@ -600,7 +600,7 @@ struct RoundContext {
                                     on_receive_message(topic, payload);  // 此回调在 IO 线程执行，必须快速返回
                                 },
                                 // 发布确认（PUBACK）：QoS1 上行被 broker 收下后的回执，不是订阅确认
-                                [&](async_mqtt::v3_1_1::puback_packet const &packet) {
+                                [&]([[maybe_unused]] async_mqtt::v3_1_1::puback_packet const &packet) {
                                     SPDLOG_DEBUG("收到MQTT PUBACK peer={} packet_id={}", peer, packet.packet_id());
                                 },
                                 // 其他非业务报文，如心跳、订阅确认等

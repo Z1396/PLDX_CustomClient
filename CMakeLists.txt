@@ -7,17 +7,12 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_COLOR_DIAGNOSTICS ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# fix issues in MSVC
-if(MSVC)
-    add_compile_options("/utf-8")
-endif()
-
 # third party
 include(FetchContent)
 
 # 3rdparty_downloads 中已有源码时直接复用，不再联网下载（兼容代理不可用/离线环境）
-set(dep_names directxmath directx-headers directxtk12 glfw abseil-cpp spdlog boost async_mqtt readerwriterqueue protobuf stb_src imgui_src)
-set(dep_dirs directxmath directx-headers directxtk12 glfw abseil-cpp spdlog boost async_mqtt readerwriterqueue protobuf stb imgui)
+set(dep_names glfw abseil-cpp spdlog boost async_mqtt readerwriterqueue protobuf stb_src imgui_src)
+set(dep_dirs glfw abseil-cpp spdlog boost async_mqtt readerwriterqueue protobuf stb imgui)
 list(LENGTH dep_names dep_count)
 math(EXPR dep_last "${dep_count} - 1")
 foreach(i RANGE 0 ${dep_last})
@@ -47,56 +42,13 @@ set(GLFW_BUILD_DOCS OFF)
 set(GLFW_INSTALL OFF)
 set(GLFW_LIBRARY_TYPE STATIC)
 
-if(WIN32)
-    # DirectXTK12 在 MinGW 下强制要求 directxmath / directx-headers 作为 CMake 包提供
-    FetchContent_Declare(
-            directxmath
-            GIT_REPOSITORY https://github.com/microsoft/DirectXMath.git
-            GIT_TAG may2026
-            GIT_SHALLOW TRUE
-            SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/3rdparty_downloads/directxmath"
-            OVERRIDE_FIND_PACKAGE
-    )
-    FetchContent_Declare(
-            directx-headers
-            GIT_REPOSITORY https://github.com/microsoft/DirectX-Headers.git
-            GIT_TAG v1.619.5
-            GIT_SHALLOW TRUE
-            SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/3rdparty_downloads/directx-headers"
-            OVERRIDE_FIND_PACKAGE
-    )
-    FetchContent_MakeAvailable(directxmath directx-headers)
-    # DirectXMath 的构建树中没有 Microsoft:: 命名空间的别名目标，需要手动补上
-    if(NOT TARGET Microsoft::DirectXMath)
-        add_library(Microsoft::DirectXMath ALIAS DirectXMath)
-    endif()
-    # DirectXTK12 需要用 dxc.exe 编译着色器，这里预先定位 Windows SDK 中自带的版本
-    if(NOT DIRECTX_DXC_TOOL)
-        file(GLOB dxc_tools "C:/Program Files (x86)/Windows Kits/10/bin/*/x64/dxc.exe")
-        list(SORT dxc_tools COMPARE NATURAL)
-        list(LENGTH dxc_tools dxc_tools_count)
-        if(dxc_tools_count GREATER 0)
-            math(EXPR dxc_tools_last "${dxc_tools_count} - 1")
-            list(GET dxc_tools ${dxc_tools_last} DIRECTX_DXC_TOOL)
-            set(DIRECTX_DXC_TOOL "${DIRECTX_DXC_TOOL}" CACHE FILEPATH "DirectXShaderCompiler executable")
-        endif()
-    endif()
-    FetchContent_Declare(
-            directxtk12
-            URL https://github.com/microsoft/DirectXTK12/archive/refs/tags/may2026.tar.gz
-            URL_HASH SHA256=665af51a84243001cce1000265ec638e81b56d323516314689a91c3ea41f91b5
-            SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/3rdparty_downloads/directxtk12"
-            DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-    )
-else ()
-    FetchContent_Declare(
-            glfw
-            URL https://github.com/glfw/glfw/archive/refs/tags/3.4.tar.gz
-            URL_HASH SHA256=c038d34200234d071fae9345bc455e4a8f2f544ab60150765d7704e08f3dac01
-            SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/3rdparty_downloads/glfw"
-            DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-    )
-endif()
+FetchContent_Declare(
+    glfw
+    URL https://github.com/glfw/glfw/archive/refs/tags/3.4.tar.gz
+    URL_HASH SHA256=c038d34200234d071fae9345bc455e4a8f2f544ab60150765d7704e08f3dac01
+    SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/3rdparty_downloads/glfw"
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+)
 FetchContent_Declare(
     abseil-cpp
     GIT_REPOSITORY https://github.com/abseil/abseil-cpp.git
@@ -151,18 +103,7 @@ FetchContent_Declare(
     SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/3rdparty_downloads/imgui"
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
-if(WIN32)
-    FetchContent_MakeAvailable(directxtk12)
-    # DirectXTK12 自带 CMake 把 C++ 标准锁在较低版本（内部 set(CMAKE_CXX_STANDARD 17)）。
-    # 在项目层把它的 target 属性统一到全局标准，避免同一个 exe 里混用不同 /std: 编译的 STL 代码。
-    if(TARGET DirectXTK12)
-        set_target_properties(DirectXTK12 PROPERTIES
-            CXX_STANDARD ${CMAKE_CXX_STANDARD}
-            CXX_STANDARD_REQUIRED ON)
-    endif()
-else ()
-    FetchContent_MakeAvailable(glfw)
-endif()
+FetchContent_MakeAvailable(glfw)
 FetchContent_MakeAvailable(abseil-cpp spdlog boost async_mqtt readerwriterqueue protobuf imgui_src stb_src)
 add_library(stb INTERFACE)
 target_include_directories(stb INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty_downloads/stb)
@@ -177,38 +118,24 @@ add_library(imgui STATIC
 target_compile_definitions(imgui PUBLIC
     IMGUI_USER_CONFIG="my_imgui_config.h"
 )
-if(WIN32)
-    target_sources(imgui PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty_downloads/imgui/backends/imgui_impl_dx12.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty_downloads/imgui/backends/imgui_impl_win32.cpp
-    )
-else()
-    target_sources(imgui PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty_downloads/imgui/backends/imgui_impl_vulkan.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty_downloads/imgui/backends/imgui_impl_glfw.cpp
-    )
-endif()
+target_sources(imgui PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty_downloads/imgui/backends/imgui_impl_vulkan.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty_downloads/imgui/backends/imgui_impl_glfw.cpp
+)
 target_include_directories(imgui PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty_downloads/imgui
     ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty_downloads/imgui/backends
     ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty_downloads/imgui/misc/cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty/imgui/include
 )
-if(WIN32)
-    target_link_libraries(imgui PUBLIC
-        d3d12.lib dxgi.lib
-        DirectXTK12
-    )
-else()
-    # Linux：走 CMake 官方 FindVulkan 的 imported target。
-    # 原来直接写裸库名 vulkan，等价于 -lvulkan，依赖 loader 恰好在系统默认搜索路径里；
-    # 换发行版 / 交叉编译 / SDK 装在非标准位置时会静默链接失败，且拿不到头文件路径。
-    find_package(Vulkan REQUIRED)
-    target_link_libraries(imgui PUBLIC
-        glfw
-        Vulkan::Vulkan
-    )
-endif()
+# Linux：走 CMake 官方 FindVulkan 的 imported target。
+# 原来直接写裸库名 vulkan，等价于 -lvulkan，依赖 loader 恰好在系统默认搜索路径里；
+# 换发行版 / 交叉编译 / SDK 装在非标准位置时会静默链接失败，且拿不到头文件路径。
+find_package(Vulkan REQUIRED)
+target_link_libraries(imgui PUBLIC
+    glfw
+    Vulkan::Vulkan
+)
 add_subdirectory(3rdparty/ffmpeg)
 
 set(GENERATED_RESOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/resource")
@@ -266,7 +193,7 @@ add_embedded_resource("proto/messages.proto" "embedded_messages_proto")
 add_embedded_resource("resources/hevc_param_sets_2026.h265" "embedded_hevc_param_sets_2026")
 
 # add executable
-add_executable(RoboGo WIN32
+add_executable(RoboGo
     src/main.cpp
     src/app/application.cpp
     src/app/config.cpp
@@ -322,17 +249,10 @@ add_executable(RoboGo WIN32
     src/video/video_shards_manager.cpp
     src/video/video_stream_manager.cpp
     src/platform/linux_platform_backend.cpp
-    src/platform/windows_platform_backend.cpp
     src/resource/resources.cpp
     gen/messages.pb.cc
     ${EMBEDDED_RESOURCE_SOURCES}
 )
-if(WIN32)
-    # 资源脚本单独编译，避免继承 RoboGo 的全部 include 路径导致 windres/rc 命令行超长
-    add_library(robogo_resources OBJECT resources/resources.rc)
-    target_include_directories(robogo_resources PRIVATE include resources)
-    target_link_libraries(RoboGo PRIVATE robogo_resources)
-endif()
 target_precompile_headers(RoboGo PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/include/pch.hpp>")
 target_include_directories(RoboGo PRIVATE
     include
@@ -341,9 +261,6 @@ target_include_directories(RoboGo PRIVATE
     ${GENERATED_RESOURCE_DIR}
 )
 
-if(WIN32)
-    target_compile_definitions(RoboGo PRIVATE _WIN32_WINNT=0x0601)
-endif()
 # 日志级别：Release 只编到 INFO，DEBUG/TRACE 语句会被编译器整条剔除（连参数都不求值）；
 # Debug 构建保留 TRACE 便于排查。
 # 这一条直接影响帧时间：视频路径里原本每帧都有一条 SPDLOG_DEBUG，Release 下等于每帧白做一次字符串格式化。
@@ -386,15 +303,12 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang
         PROPERTIES
         COMPILE_FLAGS -g0
     )
-elseif(MSVC)
-    target_compile_options(RoboGo PRIVATE /bigobj /W4)
-    target_link_options(RoboGo PRIVATE /MAP)
 endif()
 
 # ---------------------------------------------------------------------------
 # 单元测试：只覆盖纯逻辑（载荷布局 / 发布节流 / 事件文案 / ID 映射），不依赖 ImGui 与平台后端。
-# 构建：cmake --build build/release --target RoboGoTests
-# 运行：ctest --test-dir build/release --output-on-failure
+# 构建：cmake --build build/linux-release --target RoboGoTests
+# 运行：ctest --test-dir build/linux-release --output-on-failure
 # ---------------------------------------------------------------------------
 enable_testing()
 
@@ -415,9 +329,6 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     target_compile_options(RoboGoTests PRIVATE -Wno-everything -Wall -Wextra)
 endif()
 target_compile_definitions(RoboGoTests PRIVATE SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_INFO)
-if(WIN32)
-    target_compile_definitions(RoboGoTests PRIVATE _WIN32_WINNT=0x0601)
-endif()
 target_link_libraries(RoboGoTests PRIVATE
     spdlog::spdlog
     utf8_validity
@@ -465,9 +376,6 @@ target_compile_definitions(VideoReceiverTests PRIVATE SPDLOG_ACTIVE_LEVEL=SPDLOG
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     target_compile_options(VideoReceiverTests PRIVATE -Wno-everything -Wall -Wextra)
 endif()
-if(WIN32)
-    target_compile_definitions(VideoReceiverTests PRIVATE _WIN32_WINNT=0x0601)
-endif()
 target_link_libraries(VideoReceiverTests PRIVATE
     spdlog::spdlog
     utf8_validity
@@ -502,9 +410,6 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     target_compile_options(RuneCommandTests PRIVATE -Wno-everything -Wall -Wextra)
 endif()
 target_compile_definitions(RuneCommandTests PRIVATE SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_INFO)
-if(WIN32)
-    target_compile_definitions(RuneCommandTests PRIVATE _WIN32_WINNT=0x0601)
-endif()
 target_link_libraries(RuneCommandTests PRIVATE
     spdlog::spdlog
     utf8_validity

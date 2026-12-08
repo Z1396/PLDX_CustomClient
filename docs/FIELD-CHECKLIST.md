@@ -45,7 +45,6 @@
 - [ ] 确认 Vulkan/GPU：`vulkaninfo --summary` 显示硬件设备（非 llvmpipe）
 - [ ] 图传硬解：F12 解码耗时与 GPU 占用符合预期；失败时能回退软解
 - [ ] 显示器分辨率/缩放：1280x800 窗口与字号正常
-- [ ] 若使用 Windows 开发机：`python build.py --release --no-run` 通过（Linux 源码兼容不代表 Windows 已实机验证）
 
 ## F. 赛前最终检查
 
@@ -61,4 +60,4 @@
 2. FFmpeg 已含 MJPEG 解码器；`--video-codec jpeg` 可在本地使用，真实 JPEG 图传待现场。
 3. SDK 已含视频接收（C ABI/Python），真实官方流与硬件解码需现场确认。
 4. FFmpeg 因 libx265 采用 GPL v2+；部署机需安装 `libx265.so.199`，分发前确认合规。
-5. 真实裁判系统 SUBACK、官方图传参数集、Windows 构建与硬件解码需现场确认。
+5. 真实裁判系统 SUBACK、官方图传参数集与硬件解码需现场确认。

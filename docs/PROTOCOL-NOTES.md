@@ -10,11 +10,12 @@
 |---|---|---|---|
 | `GlobalUnitStatus.base_shield` / `enemy_base_shield` | 字段名仍是 shield，2027 语义已变为「基地阵地控制状态」（1 己方完全 / 2 对方临时…） | 注释明确标注；未按护盾值使用 | `handlers_match.cpp` → 顶部胶囊 |
 | `GlobalUnitStatus.robot_health` | 元素数由 10 变为 8（己方 1/3/4/7 + 对方 1/3/4/7） | 发送校验允许 0 或 8；接收按下标映射 8 槽 | `handlers_match.cpp`、小地图/状态面板 |
+| 机器人最大血量 | `GlobalUnitStatus` 只给当前血量，不携带 max；中途接入时血条会把残血画成满血 | 按 2027 规则基础值兜底（重装 400，科技核心 1/2/3 级升至 450/500/600；步兵 250；哨兵 600），敌方的最大血量靠观测值向上修正 | `robot_registry.hpp`、`handlers_match.cpp` |
 | `GameStatus.end_reason` | 9 项改为 7 项且整体重编号 | 文案表按 2027 编号维护，未知值回退 | `handlers_match.cpp`、事件文案 |
 | `Event.event_id` | 大量编号复用（5/6 改为前哨阵地控制，7/8 改为基地控制方） | 文案表按 2027 维护；QoS1 重投 1 秒窗口去重 | `event_formatter.cpp`、`event_dedup.cpp` |
 | `RadarInfoToClient` | proto 代码块与字段表存在 nested/packed 歧义 | 默认 nested；`--radar-wire-format flat` 切 24 个 packed uint32 | `radar_wire.cpp`、`handlers_ui.cpp` |
 | `RobotModuleStatus` | 17mm/42mm 发射机构更名为「测速模块」，proto 字段名未变 | 仅按字段语义展示，不按旧名推断 | 状态面板 |
-| 机器人 ID | 2/102 为保留位；1=重装、6=空中系统、7=哨兵 | 登录只提供合法槽位；ID 映射集中在 `robot_registry` | `start_panel.cpp`、`team_util.hpp` |
+| 机器人 ID | 2/102 为保留位；1=重装、3/4=步兵、5=废弃步兵、6=空中系统、7=哨兵、8=飞镖、9=雷达；蓝方为红方 +100 | 登录只提供常用操作手槽位（1/3/4/6）；ID 映射集中在 `robot_registry` | `start_panel.cpp`、`team_util.hpp` |
 | `CustomControl` | data 上限 30→60 字节 | 发送校验 60B | `outgoing_validator.cpp` |
 | `MapClickInfo/Cmd.robot_id` | 固定 7 字节 | 发送校验 7B；群发填 7 个 0 | `outgoing_validator.cpp`、`keyboard_mouse_state_manager.cpp` |
 

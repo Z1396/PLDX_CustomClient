@@ -146,31 +146,36 @@ void TestEventText() {
     event.set_event_id(1);
     // 协议原文举例：「1,101 表示蓝方英雄击毁红方英雄」——参数 1 是被击杀者，参数 2 是击杀者。
     event.set_param("1,101");
-    CheckStr(RoboGo::mqtt::FormatEventText(event), "蓝方重装 击杀了 红方重装", "event 1 kill text");
+    CheckStr(RoboGo::mqtt::FormatEventText(event), "蓝1 × 红1", "event 1 kill text");
 
     event.set_event_id(2);
     event.set_param("11");
-    CheckStr(RoboGo::mqtt::FormatEventText(event), "红方前哨站被摧毁", "event 2 red outpost");
+    CheckStr(RoboGo::mqtt::FormatEventText(event), "红前哨被摧毁", "event 2 red outpost");
 
     event.set_event_id(2);
     event.set_param("111");
-    CheckStr(RoboGo::mqtt::FormatEventText(event), "蓝方前哨站被摧毁", "event 2 blue outpost");
+    CheckStr(RoboGo::mqtt::FormatEventText(event), "蓝前哨被摧毁", "event 2 blue outpost");
 
     event.set_event_id(5);
     event.set_param("4");
-    CheckStr(RoboGo::mqtt::FormatEventText(event), "R 前哨阵地控制状态变更: 蓝方完全控制", "event 5 control state");
+    CheckStr(RoboGo::mqtt::FormatEventText(event), "红前哨: 蓝完全", "event 5 control state");
 
     event.set_event_id(9);
     event.set_param("1,2");
-    CheckStr(RoboGo::mqtt::FormatEventText(event), "红方飞镖命中基地固定目标", "event 9 dart hit");
+    CheckStr(RoboGo::mqtt::FormatEventText(event), "红飞镖命中基地固定", "event 9 dart hit");
 
     event.set_event_id(15);
     event.set_param("0");
-    CheckStr(RoboGo::mqtt::FormatEventText(event), "装配结果: 成功", "event 15 assembly ok");
+    CheckStr(RoboGo::mqtt::FormatEventText(event), "装配: 成功", "event 15 assembly ok");
 
     event.set_event_id(15);
     event.set_param("4");
-    CheckStr(RoboGo::mqtt::FormatEventText(event), "装配结果: 重装战亡", "event 15 assembly aborted");
+    CheckStr(RoboGo::mqtt::FormatEventText(event), "装配: 重装战亡", "event 15 assembly aborted");
+
+    // 事件日志级别：摧毁/飞镖/基地攻击/重装战亡红色，控制权/装配/护甲琥珀色，击杀普通。
+    Check(RoboGo::mqtt::EventLogLevel(2) == 2, "event 2 log level error");
+    Check(RoboGo::mqtt::EventLogLevel(13) == 1, "event 13 log level warning");
+    Check(RoboGo::mqtt::EventLogLevel(1) == 0, "event 1 log level info");
 
     // 未识别的事件必须带上原始 ID 与参数，否则现场无法补全处理
     event.set_event_id(99);
@@ -207,11 +212,11 @@ void TestToastLevels() {
 void TestRobotIdMapping() {
     using RoboGo::app::robot_registry::GetRobotName;
 
-    CheckStr(GetRobotName("1"), "红方重装", "id 1");
-    CheckStr(GetRobotName("3"), "红方步兵3", "id 3");
-    CheckStr(GetRobotName("107"), "蓝方哨兵", "id 107");
-    CheckStr(GetRobotName("11"), "红方前哨站", "id 11");
-    CheckStr(GetRobotName("110"), "蓝方基地", "id 110");
+    CheckStr(GetRobotName("1"), "红1", "id 1");
+    CheckStr(GetRobotName("3"), "红3", "id 3");
+    CheckStr(GetRobotName("107"), "蓝7", "id 107");
+    CheckStr(GetRobotName("11"), "红前哨", "id 11");
+    CheckStr(GetRobotName("110"), "蓝基地", "id 110");
     CheckStr(GetRobotName("abc"), "未知机器人", "non-numeric id");
     CheckStr(GetRobotName(""), "未知机器人", "empty id");
 
@@ -252,8 +257,8 @@ void TestCommanderLoginSlot() {
     // 兵种编号必须能落回「空中系统」，否则说明表里的数字和展示名已经脱节。
     // 注意 kRobotTypes 的下标是「兵种编号 - 1」（见 robot_registry.cpp 的 num - 1），
     // 所以这里直接走对外契约 GetRobotName()，比按下标去猜更可靠。
-    CheckStr(RoboGo::app::robot_registry::GetRobotName("6"), "红方空中系统", "6 is aerial system");
-    CheckStr(RoboGo::app::robot_registry::GetRobotName("106"), "蓝方空中系统", "106 is aerial system");
+    CheckStr(RoboGo::app::robot_registry::GetRobotName("6"), "红6", "6 is aerial system");
+    CheckStr(RoboGo::app::robot_registry::GetRobotName("106"), "蓝6", "106 is aerial system");
     Check(kLoginRobotIds[0][3] != 8 && kLoginRobotIds[1][3] != 108,
           "commander must not log in as dart (8 routes CustomControl to dart, not hangar)");
 }

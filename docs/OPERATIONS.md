@@ -26,7 +26,7 @@ cmake --build --preset linux-release --target RoboGoTests RuneCommandTests
 | `build/linux-release/sdk/librm2027_sdk.a` | 独立通信 SDK（静态库） |
 | `build/linux-release/librm2027_c.so` | C ABI 共享库（Python/ctypes 用） |
 
-Windows 开发机使用 `python build.py --release --no-run`（clang-cl + Ninja）；赛场运行仍按 Linux 准备。
+本机一键构建：`python3 build.py --release --no-run`（自动选择 GCC/Clang + Ninja）；赛场运行统一按 Linux 准备。
 
 ## 2. 启动与登录
 
@@ -57,7 +57,7 @@ Xvfb :99 -screen 0 1600x1000x24 &
 DISPLAY=:99 XDG_SESSION_TYPE=x11 ./build/linux-release/RoboGo --dev --video-test
 ```
 
-X11 后端会提供系统标题栏；Wayland（WSLg）下 GLFW 使用客户端装饰，可能没有关闭按钮，用 `Ctrl+C` 或 `pkill -f build/linux-release/RoboGo` 结束。
+X11 后端会提供系统标题栏；WSLg 下 Linux 后端会自动检测并强制 GLFW 走 X11（XWayland），因此正常能看到标题栏和关闭按钮。若环境没有 XWayland，仍可用 `Ctrl+C` 或 `pkill -f build/linux-release/RoboGo` 结束。
 
 ### 2.4 一键验证与门禁
 

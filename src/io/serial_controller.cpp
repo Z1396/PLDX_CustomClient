@@ -170,7 +170,7 @@ void SerialController::OpenAndRead() {
 
     boost::system::error_code ec;
     ClosePort();  // 关掉上次可能没关干净的句柄
-    port_.open(port_name_, ec);  // 打开串口（Windows 下 Asio 会自动补 "\\\\.\\" 前缀）
+    port_.open(port_name_, ec);  // 打开串口（Linux 下使用 /dev/tty* 设备路径）
     if (ec) {  // 打开失败：设备未插、COM 号错、被占用
         const std::string reason = DescribeOpenFailure(ec.message());
         SetLastError(reason);

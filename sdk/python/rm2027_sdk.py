@@ -48,10 +48,6 @@ class RM2027Error(RuntimeError):
 
 
 def _library_names() -> List[str]:
-    if sys.platform.startswith("win"):
-        return ["rm2027_c.dll"]
-    if sys.platform == "darwin":
-        return ["librm2027_c.dylib"]
     return ["librm2027_c.so"]
 
 
@@ -65,8 +61,8 @@ def _candidate_paths() -> List[Path]:
     build_dirs = [
         root / "build" / "linux-release",
         root / "build" / "linux-release" / "sdk",
-        root / "build" / "release",
-        root / "build" / "release" / "sdk",
+        root / "build" / "linux-debug",
+        root / "build" / "linux-debug" / "sdk",
         root / "build" / "debug",
         root / "build" / "debug" / "sdk",
     ]

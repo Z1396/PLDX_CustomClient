@@ -1,4 +1,4 @@
-// platform_backend.hpp —— 平台抽象层统一接口定义：声明 PlatformBackend 抽象基类与跨平台后端工厂 CreatePlatformBackend()。
+// platform_backend.hpp —— 平台抽象层统一接口定义：声明 PlatformBackend 抽象基类与 Linux 后端工厂 CreatePlatformBackend()。
 #pragma once
 
 #include <pch.hpp>   // 预编译头（集中包含常用头以加速编译）
@@ -8,18 +8,18 @@
 
 #include "app/application_types.hpp"   // 应用层类型（TextureSlot / VideoFrame / TextureView 等）
 #include "resource/resources.hpp"      // 资源层类型（DecodedImage 等）
-// RoboGo::platform —— 平台抽象层命名空间：集中存放与渲染/窗口平台无关的后端接口与工厂，
-// 主程序与上层模块只通过此命名空间使用后端，从而对 Windows(DX12) / Linux(Vulkan) 实现透明。
+// RoboGo::platform —— 平台抽象层命名空间：集中存放渲染/窗口后端接口与工厂，
+// 主程序与上层模块只通过此命名空间使用后端，底层为 Linux(Vulkan) 实现。
 namespace RoboGo::platform {
 
-// PlatformBackend —— 平台后端抽象基类，定义跨平台（Windows/Linux）统一接口，主程序仅依赖此接口编程。
+// PlatformBackend —— 平台后端抽象基类，定义 Linux 平台统一接口，主程序仅依赖此接口编程。
 class PlatformBackend {
 public:  // 公开接口区：主程序仅通过这些虚函数与后端交互
     virtual ~PlatformBackend() = default;  // 虚析构：保证经基类 unique_ptr 删除派生后端时能正确析构（含私有资源）
 
     /**
      * @brief 返回当前后端的名称标识（用于日志/调试区分平台）。
-     * @note 思路：纯虚函数，由各后端返回固定字符串（如 "RoboGo-windows" / "RoboGo-linux"）。
+     * @note 思路：纯虚函数，由后端返回固定字符串（如 "RoboGo-linux"）。
      * @return 以 C 字符串形式返回后端名称，生命周期由后端自身保证（通常是字面量）。
      */
     [[nodiscard]] virtual const char *application_name() const = 0;
@@ -91,9 +91,9 @@ public:  // 公开接口区：主程序仅通过这些虚函数与后端交互
 };  // 结束 class PlatformBackend：纯接口，无数据成员，实现全部下放到具体平台后端
 
 /**
- * @brief 根据当前编译平台创建对应平台后端实例。
- * @note 思路：Windows 下返回 WindowsPlatformBackend，Linux 下返回 LinuxPlatformBackend（实现在各自 .cpp 中）。
- * @return 指向具体后端实例的基类 unique_ptr；主程序仅依赖 PlatformBackend 接口，从而与平台解耦。
+ * @brief 创建 Linux 平台后端实例。
+ * @note 思路：返回 LinuxPlatformBackend（实现在 linux_platform_backend.cpp 中）。
+ * @return 指向具体后端实例的基类 unique_ptr；主程序仅依赖 PlatformBackend 接口。
  */
 std::unique_ptr<PlatformBackend> CreatePlatformBackend();
 

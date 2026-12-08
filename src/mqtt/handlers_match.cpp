@@ -54,9 +54,11 @@ void HandleGlobalUnitStatus(State &state, std::string_view topic, const std::str
 
     // 同一份数据驱动左右双方血量面板（弹量只有己方），也是 CustomControl 敌方血量透传的数据源。
     const auto &robot_health = global_unit_status.robot_health();
-    const auto update_robot_health = [](RobotStatus &robot, uint32_t health) {
+    const auto update_robot_health = [](RobotStatus &robot, uint32_t health, uint32_t base_max) {
         robot.health = health;                                  // 血量会因受伤下降，也会因补血上升
-        robot.max_health = std::max(robot.max_health, health);  // 只向上更新，作为血条 100% 的基准
+        // GlobalUnitStatus 只给当前血量：用「规则基础最大血量」兜底，避免客户端中途接入时
+        // 把 306/600 画成满血；同时保留观测到的最大值，兼容敌方科技核心升级后的 450/500/600。
+        robot.max_health = std::max(robot.max_health, std::max(health, base_max));
     };
     // 注意：缺静态状态时这里按蓝方处理（与 WeAreRed 的「缺数据按红方」不同），故用 IsRedRobotId 而非 WeAreRed。
     const bool is_red_team = state.robot_static_status.has_value()
@@ -77,6 +79,15 @@ void HandleGlobalUnitStatus(State &state, std::string_view topic, const std::str
             RoboGo::app::robot_registry::kRobotTypeToSlot[7]};
     const int client_indices_legacy[] = {0, 1, 2, 3, 6};
     const int *client_indices = half_robot_health_size == 4 ? client_indices_2027 : client_indices_legacy;
+    const int robot_types_2027[] = {1, 3, 4, 7};
+    const int robot_types_legacy[] = {1, 2, 3, 4, 7};
+    const int *robot_types = half_robot_health_size == 4 ? robot_types_2027 : robot_types_legacy;
+    // 己方重装的最大血量随科技核心等级提升；敌方科技等级在当前协议里不可见，
+    // 只能用基础值兜底并依赖观测到的最大值向上修正。
+    const uint32_t own_heavy_max_hp = state.global_logistics_status.has_value()
+            ? RoboGo::app::robot_registry::HeavyMaxHpForTechLevel(
+                      state.global_logistics_status->tech_level())
+            : RoboGo::app::robot_registry::kRobotTypeBaseMaxHp[1];
     const int health_count = std::min<int>(half_robot_health_size, half_robot_health_size == 4 ? 4 : 5);
     const int enemy_offset = half_robot_health_size;
 
@@ -86,12 +97,15 @@ void HandleGlobalUnitStatus(State &state, std::string_view topic, const std::str
         const int self_index = i;
         const int enemy_index = i + enemy_offset;
         const int client_index = client_indices[i];
+        const uint32_t base_max_hp =
+                RoboGo::app::robot_registry::kRobotTypeBaseMaxHp[robot_types[i]];
+        const uint32_t own_max_hp = robot_types[i] == 1 ? own_heavy_max_hp : base_max_hp;
         if (is_red_team) {
-            update_robot_health(state.red_robots[client_index], robot_health[self_index]);
-            update_robot_health(state.blue_robots[client_index], robot_health[enemy_index]);
+            update_robot_health(state.red_robots[client_index], robot_health[self_index], own_max_hp);
+            update_robot_health(state.blue_robots[client_index], robot_health[enemy_index], base_max_hp);
         } else {
-            update_robot_health(state.blue_robots[client_index], robot_health[self_index]);
-            update_robot_health(state.red_robots[client_index], robot_health[enemy_index]);
+            update_robot_health(state.blue_robots[client_index], robot_health[self_index], own_max_hp);
+            update_robot_health(state.red_robots[client_index], robot_health[enemy_index], base_max_hp);
         }
     }
 
@@ -205,7 +219,7 @@ void HandleEvent(State &state, std::string_view topic, const std::string &payloa
     std::snprintf(summary, sizeof(summary), "event_id=%d param=%s",
                   static_cast<int>(event.event_id()), event.param().c_str());
     RecordTopicSummary(topic, summary);
-    AppendSystemLog(state, 0, text);                       // 事件日志统一 INFO 级
+    AppendSystemLog(state, EventLogLevel(event.event_id()), text);  // 按事件级别着色：摧毁/飞镖/攻击红，控制权/装配琥珀
     PushEventToast(state, event.event_id(), text);          // 按事件号决定是否弹提示
 }
 

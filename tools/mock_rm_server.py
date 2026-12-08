@@ -1460,12 +1460,9 @@ class MiniBroker:
         @note 实现要点：`server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)`。
         """
         server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        # Windows 上 SO_REUSEADDR 会允许两个进程同时监听同一端口（先来的连接被谁接走不确定），
-        # 必须改用 SO_EXCLUSIVEADDRUSE，端口占用时直接报错，避免"起了两个 broker 互相抢客户端"。
-        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
-            server.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        else:
-            server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        # Linux 下 SO_REUSEADDR 允许 broker 在 TIME_WAIT 后快速重启；
+        # 端口已被真正监听时 bind 仍会报 EADDRINUSE，避免两个 broker 互抢客户端。
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self._server = server
         try:
             server.bind((self.host, self.port))
@@ -2583,7 +2580,7 @@ def main() -> int:
         pass
     parser = argparse.ArgumentParser(description="RoboGo 2027 本地假数据源（内置最小 MQTT broker）")
     parser.add_argument("--host", default="127.0.0.1", help="监听地址，默认 127.0.0.1")
-    parser.add_argument("--port", type=int, default=3333, help="监听端口，默认 3333（客户端请填 127.0.0.1:3333，或用 RoboGo.exe --dev 启动）")
+    parser.add_argument("--port", type=int, default=3333, help="监听端口，默认 3333（客户端请填 127.0.0.1:3333，或用 build/linux-release/RoboGo --dev 启动）")
     parser.add_argument("--robot-id", type=int, default=3, help="伪装的机器人编号，<100 红方、>=100 蓝方，默认 3")
     parser.add_argument("--selftest", action="store_true", help="只做 broker 自检，不进入模拟循环")
     parser.add_argument("--no-custom-byte", action="store_true",

@@ -52,15 +52,11 @@ constexpr std::string_view kDefaultLogRootDirectory = "logs";  // 默认日志�
 
 /**
  * @brief 线程安全地把 time_t 转为本地时间的 std::tm。
- * @note 思路：Windows 用 localtime_s，其它平台用 localtime_r（均避免非线程安全的 localtime）。
+ * @note 思路：使用 POSIX localtime_r，避免非线程安全的 localtime。
  */
 std::tm local_time(std::time_t time_point) {  // 入参为秒级时间戳
     std::tm result{};  // 存放本地时间分解结果的临时结构
-#ifdef _WIN32  // Windows 平台的线程安全转换
-    localtime_s(&result, &time_point);  // Windows 平台：线程安全的本地时间转换
-#else  // 类 Unix 平台
     localtime_r(&time_point, &result);  // POSIX 平台：线程安全的本地时间转换
-#endif
     return result;  // 返回填充好的本地时间分解结构
 }
 
@@ -85,12 +81,12 @@ std::string make_session_id() {  // 返回形如 2026-11-01_16-45-03.042 的字�
     std::ostringstream stream;  // 用于拼接会话 ID 字符串的输出流
 
     // 格式化输出%Y-%m-%d_%H-%M-%S 就是 年-月-日_时-分-秒
-    // 注意：Windows 目录名不允许冒号(':')与空格，故用下划线/减号替代，避免日志目录创建失败导致启动崩溃
-        stream << std::put_time(&local_tm, "%Y-%m-%d_%H-%M-%S")  // put_time 按 strftime 风格格式化 tm
-            << "."  // 秒与毫秒之间的分隔点
-            << std::setw(3) // 确保毫秒部分有3位，不足补0
-            << std::setfill('0')    // 不够3位前面补0
-            << milliseconds.count();  // 毫秒，比如42 → 变成 042
+    // 用下划线/减号替代冒号与空格，保证日志目录名跨工具链都易读。
+    stream << std::put_time(&local_tm, "%Y-%m-%d_%H-%M-%S")  // put_time 按 strftime 风格格式化 tm
+           << "."  // 秒与毫秒之间的分隔点
+           << std::setw(3)  // 确保毫秒部分有3位，不足补0
+           << std::setfill('0')  // 不够3位前面补0
+           << milliseconds.count();  // 毫秒，比如42 → 变成 042
 
     // 把流里面拼接好的文本转成std::string返回
     return stream.str();  // str() 取出流内部累积的字符串
@@ -376,7 +372,7 @@ void initialize(std::string_view application_name, const bool invert_udp_video, 
 
         std::vector<spdlog::sink_ptr> sinks{app_file_sink};  // sink 列表，先放入文件 sink
         // 控制台 sink：带颜色，便于开发期观察
-        auto console_sink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();  // Windows 上会自动启用 ANSI 颜色转换
+        auto console_sink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();  // 控制台 ANSI 颜色输出
         console_sink->set_pattern("%Y-%m-%d %H:%M:%S.%e [%^%l%$] %v");  // 与文件 sink 保持一致的格式
         sinks.push_back(console_sink);  // 加入控制台 sink，形成双输出
 
