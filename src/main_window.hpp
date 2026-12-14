@@ -39,7 +39,7 @@ bool ShowMainWindow(const State &state,
                     ImTextureRef video_texture_ref,  // 主/次视频纹理句柄(UDP 视频源，交给 ImGui 背景绘制层贴图)
                     const ImVec2 &video_size,  // UDP 视频原始像素尺寸，用于保持宽高比缩放
                     bool udp_video_display_ready,  // UDP 视频当前是否有可显示帧(超时未刷新则为 false)
-                    bool udp_video_inverted,  // UDP 视频当前是否处于上下翻转状态(展示勾选态)
+                    bool udp_video_inverted,  // UDP 视频当前是否按 180° 方向显示(展示勾选态)
                     ImTextureRef mini_map_texture_ref,  // 小地图底图纹理句柄(场地俯视图)
                     const ImVec2 &mini_map_texture_size,  // 小地图底图像素尺寸，用于坐标换算
                     ImTextureRef mini_map_terrain_texture_ref,  // 地形分层叠加层句柄

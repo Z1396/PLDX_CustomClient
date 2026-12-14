@@ -8,7 +8,7 @@
 
 #include "app/perf_stats.hpp"
 #include "embedded_hevc_param_sets_2026.h"
-#include "video/rgba_image_transform.hpp"
+#include "ui/video_uv.hpp"
 #include "video/video_decoder.hpp"
 #include "video/video_shards_manager.hpp"
 #include <libyuv.h>  // 验证 ABGR 在小端平台的内存字节序
@@ -265,62 +265,32 @@ void TestLibyuvAbgrOrder() {
           "libyuv ABGR memory order is RGBA");
 }
 
-void TestRgba180Rotation() {
-    using RoboGo::video::ApplyRgba180Rotation;
+void TestVideoUvFlip() {
+    using RoboGo::ui::FlipUv180;
 
-    // 关闭旋转：只做参数校验，缓冲必须原样保留。
-    Bytes disabled{0, 1, 2, 3, 4, 5, 6, 7};
-    const Bytes disabled_original = disabled;
-    Check(ApplyRgba180Rotation(disabled, 2, 1, false), "rotation disabled succeeds");
-    Check(disabled == disabled_original, "rotation disabled leaves buffer unchanged");
+    // 关闭翻转：UV 必须原样返回。
+    ImVec2 uv0(0.12f, 0.34f);
+    ImVec2 uv1(0.56f, 0.78f);
+    FlipUv180(false, uv0, uv1);
+    Check(uv0.x == 0.12f && uv0.y == 0.34f, "uv flip disabled keeps uv0");
+    Check(uv1.x == 0.56f && uv1.y == 0.78f, "uv flip disabled keeps uv1");
 
-    // 2x2 已知图案：像素顺序应整体反转。
-    Bytes square{0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4};
-    Check(ApplyRgba180Rotation(square, 2, 2, true), "2x2 rotation succeeds");
-    const Bytes square_expected{0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 1};
-    Check(square == square_expected, "2x2 rotation reverses pixel order");
+    // 开启翻转：左上/右下坐标首尾对调，等价于画面旋转 180°。
+    FlipUv180(true, uv0, uv1);
+    Check(uv0.x == 0.56f && uv0.y == 0.78f, "uv flip swaps uv0");
+    Check(uv1.x == 0.12f && uv1.y == 0.34f, "uv flip swaps uv1");
 
-    // 1x1 与 0 像素：无需交换，内容保持不变。
-    Bytes single{9, 8, 7, 6};
-    Check(ApplyRgba180Rotation(single, 1, 1, true), "1x1 rotation succeeds");
-    Check(single == Bytes{9, 8, 7, 6}, "1x1 rotation keeps pixel");
-    Bytes empty;
-    Check(ApplyRgba180Rotation(empty, 0, 5, true), "zero-pixel rotation succeeds");
+    // 全幅 UV 翻转后仍覆盖全幅，只是两端对调。
+    ImVec2 full0(0.0f, 0.0f);
+    ImVec2 full1(1.0f, 1.0f);
+    FlipUv180(true, full0, full1);
+    Check(full0.x == 1.0f && full0.y == 1.0f && full1.x == 0.0f && full1.y == 0.0f,
+          "uv flip maps full frame to itself");
 
-    // 7 像素走逐像素收尾路径；8/9 像素覆盖批量路径与中间单像素。
-    auto make_pixels = [](const int count) {
-        Bytes data(static_cast<std::size_t>(count) * 4);
-        for (int i = 0; i < count; ++i) {
-            data[static_cast<std::size_t>(i) * 4 + 0] = static_cast<std::uint8_t>(i + 1);
-            data[static_cast<std::size_t>(i) * 4 + 1] = static_cast<std::uint8_t>(i + 11);
-            data[static_cast<std::size_t>(i) * 4 + 2] = static_cast<std::uint8_t>(i + 21);
-            data[static_cast<std::size_t>(i) * 4 + 3] = static_cast<std::uint8_t>(255 - i);
-        }
-        return data;
-    };
-    auto reference_reverse = [](const Bytes &data) {
-        Bytes reversed = data;
-        const std::size_t pixels = data.size() / 4;
-        for (std::size_t left = 0, right = pixels - 1; left < right; ++left, --right) {
-            for (std::size_t channel = 0; channel < 4; ++channel) {
-                std::swap(reversed[left * 4 + channel], reversed[right * 4 + channel]);
-            }
-        }
-        return reversed;
-    };
-    for (const int count : {7, 8, 9, 33}) {
-        Bytes actual = make_pixels(count);
-        const Bytes expected = reference_reverse(actual);
-        Check(ApplyRgba180Rotation(actual, count, 1, true),
-              "linear rotation succeeds");
-        Check(actual == expected, "linear rotation matches reference reversal");
-    }
-
-    // 非法尺寸/缓冲长度必须明确拒绝。
-    Bytes bad_size{1, 2, 3};
-    Check(!ApplyRgba180Rotation(bad_size, 1, 1, true), "rotation rejects mismatched buffer size");
-    Check(!ApplyRgba180Rotation(bad_size, -1, 1, true), "rotation rejects negative width");
-    Check(!ApplyRgba180Rotation(bad_size, 1, -1, true), "rotation rejects negative height");
+    // 连续翻转两次应还原，保证 I 键来回切换不累积偏移。
+    FlipUv180(true, full0, full1);
+    Check(full0.x == 0.0f && full0.y == 0.0f && full1.x == 1.0f && full1.y == 1.0f,
+          "uv flip twice restores original");
 }
 
 }  // namespace
@@ -333,7 +303,7 @@ int main() {
     TestPacketPoolCounters();
     TestLargeShardBuffer();
     TestLibyuvAbgrOrder();
-    TestRgba180Rotation();
+    TestVideoUvFlip();
     std::printf("video_receiver: %d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

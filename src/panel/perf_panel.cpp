@@ -68,6 +68,7 @@ void ShowPerformancePanel() {
                  static_cast<unsigned long long>(m.packets),
                  static_cast<double>(m.bytes) / (1024.0 * 1024.0));
         ValueRow("收包处理", "%.3f ms", m.packet_handle_ms);
+        ValueRow("MQTT 队列", "当前 %d  峰值 %d", m.mqtt_queue, m.mqtt_queue_max);
         ErrorRow("坏包", m.bad_packets);
         ImGui::SameLine();
         ImGui::TextDisabled("队列丢弃 %llu",
@@ -90,7 +91,8 @@ void ShowPerformancePanel() {
         ValueRow("解码 fps", "1s %.1f  5s %.1f", m.decode_fps_1s, m.decode_fps_5s);
         ImGui::TextDisabled("解码耗时");
         ImGui::SameLine(104.0f * scale);
-        ImGui::TextColored(ColorForMilliseconds(m.decode_ms), "%6.2f ms", m.decode_ms);
+        ImGui::TextColored(ColorForMilliseconds(m.decode_ms), "%.2f ms", m.decode_ms);
+        ValueRow("解码 P95/P99", "%.2f / %.2f ms", m.decode_p95, m.decode_p99);
         ValueRow("解码帧/延迟", "%llu / %.1f ms",
                  static_cast<unsigned long long>(m.decoded_frames), m.decode_latency_ms);
         ErrorRow("解码错误", m.decode_errors);
@@ -104,18 +106,24 @@ void ShowPerformancePanel() {
         ValueRow("显示 fps", "1s %.1f  5s %.1f", m.display_fps_1s, m.display_fps_5s);
         ValueRow("端到端帧龄", "%.1f ms", m.frame_age_ms);
         ValueRow("分辨率", "%d x %d  队列 %d", m.video_width, m.video_height, m.udp_queue);
+        ValueRow("帧池占用", "%d 已借出", m.video_pool_in_use);
         ImGui::TextDisabled("转换/上传");
         ImGui::SameLine(104.0f * scale);
         ImGui::TextColored(ColorForMilliseconds(m.convert_ms), "%.2f", m.convert_ms);
         ImGui::SameLine();
         ImGui::TextColored(ColorForMilliseconds(m.upload_ms), "/ %.2f ms", m.upload_ms);
+        ValueRow("转换 P95/P99", "%.2f / %.2f ms", m.convert_p95, m.convert_p99);
+        ValueRow("上传 P95/P99", "%.2f / %.2f ms", m.upload_p95, m.upload_p99);
         ErrorRow("显示丢帧", m.recent_drops);
         ImGui::SameLine();
         ImGui::TextDisabled("累计 %llu", static_cast<unsigned long long>(m.dropped_frames));
 
         ImGui::Separator();
-        ImGui::TextDisabled("渲染 %.1f fps  界面 %.2f ms  整帧 %.2f ms",
-                            m.fps, m.ui_ms, m.frame_ms);
+        ValueRow("渲染 fps", "%.1f", m.fps);
+        ValueRow("界面 平均/P95", "%.2f / %.2f ms", m.ui_ms, m.ui_p95);
+        // 整帧含 Present/垂直同步等待；主线程 CPU 截至 ImGui::Render，两者差值就是 GPU/显示等待。
+        ValueRow("整帧 平均/P95", "%.2f / %.2f ms", m.frame_ms, m.frame_p95);
+        ValueRow("主线程 CPU", "%.2f / P95 %.2f ms", m.main_cpu_ms, m.main_cpu_p95);
     }
     ImGui::End();
 }

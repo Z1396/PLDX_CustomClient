@@ -20,6 +20,7 @@
 #include "panel/protocol_panel.hpp"  // 协议调试页（F3 呼出，默认隐藏）
 #include "panel/robot_status_panel.hpp"  // 本车状态面板：血条/热量/弹量等
 #include "panel/start_panel.hpp"  // 开局面板：赛前选型、连接与开始比赛入口
+#include "ui/video_uv.hpp"  // 视频纹理 UV 翻转（180° 显示方向，不碰像素）
 // 无名命名空间：本文件内部使用的 UI 辅助函数集合（字符串解析、日志缓存、视频缩放、标尺绘制），不对外暴露。
 namespace {  // 匿名命名空间开始：内部符号仅在当前翻译单元可见，避免与其他文件的同名函数冲突
 
@@ -132,7 +133,7 @@ State CreateInitialState() {  // 返回一个字段均已初始化的 State 值
  *       IsProtocolPanelVisible() 让位，保证调试页仍能看到。
  */
 static void ShowBlindOverlay(const State &state, const ImTextureRef video_texture_ref,
-                             const bool video_ready) {
+                             const bool video_ready, const bool video_inverted) {
     if (!is_blind_mode()) return;
     if (RoboGo::panel::IsProtocolPanelVisible()) return;  // F3 优先：调试页打开时暂时收起覆盖层
     const ImGuiViewport *viewport = ImGui::GetMainViewport();
@@ -153,7 +154,10 @@ static void ShowBlindOverlay(const State &state, const ImTextureRef video_textur
     if (ImGui::Begin("##blind_mode_overlay", nullptr, flags)) {
         ImDrawList *draw = ImGui::GetWindowDrawList();
         if (video_ready && video_texture_ref.GetTexID() != ImTextureID_Invalid) {
-            draw->AddImage(video_texture_ref, origin, far);
+            ImVec2 uv0(0.0f, 0.0f);
+            ImVec2 uv1(1.0f, 1.0f);
+            RoboGo::ui::FlipUv180(video_inverted, uv0, uv1);  // 图传方向修正交给 UV
+            draw->AddImage(video_texture_ref, origin, far, uv0, uv1);
         } else {
             draw->AddRectFilled(origin, far, IM_COL32(8, 10, 14, 255));
         }
@@ -290,10 +294,11 @@ bool ShowMainWindow(const State &state,  // 全局状态快照(各面板只读�
     if (is_commander_console_active()) {  // 指挥台已打开
         ShowCommanderPanel(state, mqtt_client,  // 状态 + MQTT（指挥台要下发哨兵/飞镖/地图标记）
                            background_video_texture_ref, background_video_size, background_video_display_ready,  // 现场画面预览
+                           udp_video_inverted,  // 现场预览同样按 180° 方向显示
                            mini_map_texture_ref, mini_map_texture_size,  // 战术地图底图
                            mini_map_terrain_texture_ref, mini_map_terrain_texture_size);  // 地形分层叠加层（M 开关）
         RoboGo::panel::ShowProtocolPanel(state, mqtt_client);  // 协议调试页默认隐藏（F3 开关），指挥台模式下同样可查
-        return false;  // 指挥台不需要翻转 UDP 视频，直接返回
+        return false;  // 指挥台内没有翻转按钮，直接返回
     }
     // 图传背景：就绪时正常铺满；比赛中断流时保留最后一帧并叠加“图传中断”遮罩。
     // 之前断流直接把图传整块撤掉，操作手只看到黑屏，无法判断是“没画面”还是“程序卡死”；
@@ -303,8 +308,11 @@ bool ShowMainWindow(const State &state,  // 全局状态快照(各面板只读�
     const bool background_video_frozen =
             is_in_game_mode() && background_video_texture_valid && !background_video_display_ready;
     if (background_video_texture_valid && (background_video_display_ready || background_video_frozen)) {
+        ImVec2 uv0(0.0f, 0.0f);
+        ImVec2 uv1(1.0f, 1.0f);
+        RoboGo::ui::FlipUv180(udp_video_inverted, uv0, uv1);  // 主画面方向修正
         ImGui::GetBackgroundDrawList()->AddImage(background_video_texture_ref, ImVec2(0, 0),
-                                                 viewport->Size, ImVec2(0, 0), ImVec2(1, 1));  // 铺满背景层
+                                                 viewport->Size, uv0, uv1);  // 铺满背景层
     }
     // 【2027 变更】英雄部署模式已在 2027 协议中删除，原叠加在视频上的辅助标尺一并移除。
 
@@ -386,7 +394,8 @@ bool ShowMainWindow(const State &state,  // 全局状态快照(各面板只读�
     ShowEventToasts(state); // 重要事件的顶部浮层提示
     ShowControlHealthBanner(); // 控制链路看门狗告警（300ms 无成功上报）
     ShowVideoHealthMask(background_video_display_ready, background_video_texture_valid); // 图传断流遮罩
-    ShowBlindOverlay(state, background_video_texture_ref, background_video_display_ready); // F5 盲操覆盖层
+    ShowBlindOverlay(state, background_video_texture_ref, background_video_display_ready,
+                     udp_video_inverted); // F5 盲操覆盖层
     RoboGo::panel::ShowPerformancePanel(); // 性能浮层(默认隐藏，F12 呼出；内部自行判断可见性)
     RoboGo::panel::ShowProtocolPanel(state, mqtt_client); // 协议调试页(默认隐藏，F3 呼出；内部自行判断可见性)
 

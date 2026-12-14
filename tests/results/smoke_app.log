@@ -1,54 +1,54 @@
-[2026-12-14 15:33:22.832] [info] [logging.cpp:362] 已保存 proto 定义到日志目录 path=logs/2026-12-14_15-33-22.831/messages.proto size=26688B
-2026-12-14 15:33:22.833 [info] 网络抓包已关闭（档位=off），本次运行不会生成 network_capture.bin
-2026-12-14 15:33:22.833 [info] 日志系统已初始化 application=RoboGo-linux session=2026-12-14_15-33-22.831 log_root=logs log_dir=logs/2026-12-14_15-33-22.831
-2026-12-14 15:33:22.833 [info] 应用日志已切换为异步模式 thread_count=1 queue_size=8192
-2026-12-14 15:33:22.833 [info] 程序启动
-2026-12-14 15:33:22.833 [info] 解析启动参数 mqtt_server=tcp://127.0.0.1:38585 video_port=3334 invert_udp_video=false capture=off video_codec=hevc video_threads=0 hevc_param_sets=true hevc_param_sets_file=(内嵌默认) radar_wire_format=nested
-2026-12-14 15:33:22.833 [info] 网络端点已解析 mqtt_host=127.0.0.1 mqtt_port=38585 video_port=3334
-2026-12-14 15:33:22.833 [info] 外接手柄 serial_port=(未启用) baud=115200 raw=false scale=900
-2026-12-14 15:33:22.879 [info] GLFW窗口创建成功 size=1280x800 scale=1
-libunwind: __unw_add_dynamic_fde: bad fde: FDE is really a CIE
-libunwind: __unw_add_dynamic_fde: bad fde: FDE is really a CIE
-libunwind: __unw_add_dynamic_fde: bad fde: FDE is really a CIE
-libunwind: __unw_add_dynamic_fde: bad fde: FDE is really a CIE
-libunwind: __unw_add_dynamic_fde: bad fde: FDE is really a CIE
-2026-12-14 15:33:22.902 [info] Vulkan 时间线信号量 已启用
-libunwind: __unw_add_dynamic_fde: bad fde: FDE is really a CIE
-libunwind: __unw_add_dynamic_fde: bad fde: FDE is really a CIE
-libunwind: __unw_add_dynamic_fde: bad fde: FDE is really a CIE
-2026-12-14 15:33:22.987 [info] 内嵌小地图已解码 width=2800 height=1500 channels=3
-2026-12-14 15:33:23.018 [info] 小地图纹理已上传 width=2800 height=1500
-2026-12-14 15:33:23.023 [info] 内嵌地形分层已解码 width=1400 height=750 channels=4
-2026-12-14 15:33:23.028 [info] 地形分层纹理已上传 width=1400 height=750
-2026-12-14 15:33:23.028 [info] 创建MQTT客户端 host=127.0.0.1 port=38585 subscribe_qos=1
-2026-12-14 15:33:23.028 [info] 视频流接收器已就绪 local_endpoint=0.0.0.0:3334 receive_buffer_bytes=20971520
-2026-12-14 15:33:23.028 [info] HEVC 参数集使用内嵌 2026 测试向量 bytes=94 vps=true sps=true pps=true；若官方分辨率/编码器参数不同请用 --hevc-param-sets 替换
-[hevc_cuvid @ 0x60df1a20db40] Invalid pkt_timebase, passing timestamps as-is.
-2026-12-14 15:33:23.303 [info] 视频解码器已启用 codec=hevc decoder=hevc_cuvid hardware=true 参数集=兜底/外部
-2026-12-14 15:33:23.303 [info] 创建视频流管理器 endpoint=0.0.0.0:3334 codec=hevc
-2026-12-14 15:33:23.303 [info] 视频解码线程已启动
-2026-12-14 15:33:23.303 [info] IO线程已启动 name=robogo-io
-2026-12-14 15:33:23.303 [info] 合成视频源已启用 --video-test（仅用于自检，比赛请勿开启）
-2026-12-14 15:33:23.303 [info] 视频IO线程已启动 name=robogo-video-io
-2026-12-14 15:33:23.303 [info] MQTT 尚未设置客户端 ID，等待登录（本提示只出现一次）
-2026-12-14 15:33:23.303 [info] 未配置外接串口手柄（如需启用：--serial /dev/ttyUSB0）
-2026-12-14 15:33:23.303 [info] 键鼠上报线程已启动 period_ms=14 expected_hz=71
-2026-12-14 15:33:23.303 [info] 程序启动完成 startup_ms=469
-2026-12-14 15:33:23.305 [info] 更新MQTT客户端ID old= new=3
-2026-12-14 15:33:23.305 [info] 调试自动登录已启用 client_id=3 server=127.0.0.1:38585
+[2026-12-14 16:35:49.594] [info] [logging.cpp:362] 已保存 proto 定义到日志目录 path=logs/2026-12-14_16-35-49.594/messages.proto size=26688B
+2026-12-14 16:35:49.596 [info] 网络抓包已关闭（档位=off），本次运行不会生成 network_capture.bin
+2026-12-14 16:35:49.596 [info] 日志系统已初始化 application=RoboGo-linux session=2026-12-14_16-35-49.594 log_root=logs log_dir=logs/2026-12-14_16-35-49.594
+2026-12-14 16:35:49.596 [info] 应用日志已切换为异步模式 thread_count=1 queue_size=8192
+2026-12-14 16:35:49.596 [info] 程序启动
+2026-12-14 16:35:49.596 [info] 解析启动参数 mqtt_server=tcp://127.0.0.1:47133 video_port=3334 invert_udp_video=false capture=off video_codec=hevc video_threads=0 hevc_param_sets=true hevc_param_sets_file=(内嵌默认) radar_wire_format=nested
+2026-12-14 16:35:49.596 [info] 网络端点已解析 mqtt_host=127.0.0.1 mqtt_port=47133 video_port=3334
+2026-12-14 16:35:49.596 [info] 外接手柄 serial_port=(未启用) baud=115200 raw=false scale=900
+2026-12-14 16:35:49.642 [info] GLFW窗口创建成功 size=1280x800 scale=1
 libunwind: __unw_add_dynamic_fde: bad fde: FDE is really a CIE
 libunwind: __unw_add_dynamic_fde: bad fde: FDE is really a CIE
 libunwind: __unw_add_dynamic_fde: bad fde: FDE is really a CIE
 libunwind: __unw_add_dynamic_fde: bad fde: FDE is really a CIE
 libunwind: __unw_add_dynamic_fde: bad fde: FDE is really a CIE
 libunwind: __unw_add_dynamic_fde: bad fde: FDE is really a CIE
-2026-12-14 15:33:23.364 [info] UDP 视频纹理环已创建 width=1920 height=1080 slots=3
+2026-12-14 16:35:49.665 [info] Vulkan 时间线信号量 已启用
 libunwind: __unw_add_dynamic_fde: bad fde: FDE is really a CIE
-2026-12-14 15:33:23.403 [info] MQTT开始底层网络协议握手 peer=127.0.0.1:38585 client_id=3
-2026-12-14 15:33:23.404 [info] MQTT底层网络协议握手成功 peer=127.0.0.1:38585 client_id=3
-2026-12-14 15:33:23.404 [info] MQTT开始连接 peer=127.0.0.1:38585 client_id=3
-2026-12-14 15:33:23.405 [info] MQTT连接成功 peer=127.0.0.1:38585
-2026-12-14 15:33:23.405 [info] MQTT开始订阅话题 peer=127.0.0.1:38585
-2026-12-14 15:33:23.405 [info] MQTT订阅话题数=23 requested_qos=1
-2026-12-14 15:33:23.417 [info] MQTT SUBACK 结果 peer=127.0.0.1:38585 ok=23 failed=0 granted_qos1=23
+libunwind: __unw_add_dynamic_fde: bad fde: FDE is really a CIE
+2026-12-14 16:35:49.745 [info] 内嵌小地图已解码 width=2800 height=1500 channels=3
+2026-12-14 16:35:49.775 [info] 小地图纹理已上传 width=2800 height=1500
+2026-12-14 16:35:49.781 [info] 内嵌地形分层已解码 width=1400 height=750 channels=4
+2026-12-14 16:35:49.785 [info] 地形分层纹理已上传 width=1400 height=750
+2026-12-14 16:35:49.785 [info] 创建MQTT客户端 host=127.0.0.1 port=47133 subscribe_qos=1
+2026-12-14 16:35:49.785 [info] 视频流接收器已就绪 local_endpoint=0.0.0.0:3334 receive_buffer_bytes=20971520
+2026-12-14 16:35:49.785 [info] HEVC 参数集使用内嵌 2026 测试向量 bytes=94 vps=true sps=true pps=true；若官方分辨率/编码器参数不同请用 --hevc-param-sets 替换
+[hevc_cuvid @ 0x5d07fdd570c0] Invalid pkt_timebase, passing timestamps as-is.
+2026-12-14 16:35:50.033 [info] 视频解码器已启用 codec=hevc decoder=hevc_cuvid hardware=true 参数集=兜底/外部
+2026-12-14 16:35:50.033 [info] 创建视频流管理器 endpoint=0.0.0.0:3334 codec=hevc
+2026-12-14 16:35:50.033 [info] 视频解码线程已启动
+2026-12-14 16:35:50.033 [info] IO线程已启动 name=robogo-io
+2026-12-14 16:35:50.033 [info] 合成视频源已启用 --video-test（仅用于自检，比赛请勿开启）
+2026-12-14 16:35:50.033 [info] 视频IO线程已启动 name=robogo-video-io
+2026-12-14 16:35:50.033 [info] 未配置外接串口手柄（如需启用：--serial /dev/ttyUSB0）
+2026-12-14 16:35:50.033 [info] MQTT 尚未设置客户端 ID，等待登录（本提示只出现一次）
+2026-12-14 16:35:50.033 [info] 键鼠上报线程已启动 period_ms=14 expected_hz=71
+2026-12-14 16:35:50.033 [info] 程序启动完成 startup_ms=437
+2026-12-14 16:35:50.035 [info] 更新MQTT客户端ID old= new=3
+2026-12-14 16:35:50.035 [info] 调试自动登录已启用 client_id=3 server=127.0.0.1:47133
+libunwind: __unw_add_dynamic_fde: bad fde: FDE is really a CIE
+libunwind: __unw_add_dynamic_fde: bad fde: FDE is really a CIE
+libunwind: __unw_add_dynamic_fde: bad fde: FDE is really a CIE
+libunwind: __unw_add_dynamic_fde: bad fde: FDE is really a CIE
+libunwind: __unw_add_dynamic_fde: bad fde: FDE is really a CIE
+libunwind: __unw_add_dynamic_fde: bad fde: FDE is really a CIE
+2026-12-14 16:35:50.089 [info] UDP 视频纹理环已创建 width=1920 height=1080 slots=3
+libunwind: __unw_add_dynamic_fde: bad fde: FDE is really a CIE
+2026-12-14 16:35:50.133 [info] MQTT开始底层网络协议握手 peer=127.0.0.1:47133 client_id=3
+2026-12-14 16:35:50.134 [info] MQTT底层网络协议握手成功 peer=127.0.0.1:47133 client_id=3
+2026-12-14 16:35:50.134 [info] MQTT开始连接 peer=127.0.0.1:47133 client_id=3
+2026-12-14 16:35:50.134 [info] MQTT连接成功 peer=127.0.0.1:47133
+2026-12-14 16:35:50.134 [info] MQTT开始订阅话题 peer=127.0.0.1:47133
+2026-12-14 16:35:50.134 [info] MQTT订阅话题数=23 requested_qos=1
+2026-12-14 16:35:50.142 [info] MQTT SUBACK 结果 peer=127.0.0.1:47133 ok=23 failed=0 granted_qos1=23
 libunwind: __unw_add_dynamic_fde: bad fde: FDE is really a CIE

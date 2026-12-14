@@ -11,13 +11,14 @@
 /**
  * @brief 绘制全屏综合指挥台。指挥手登录后自动进入；其它身份也可从开局面板打开。
  * @note 参数：state 提供全部比赛数据；mqtt_client 用于下发指令；video_texture_ref/video_size/video_ready 为当前主图传（指挥台里做现场画面预览）
- *        ；map_texture_ref/map_texture_size 为战术地图底图纹理及其像素尺寸。
+ *        ；video_inverted 表示现场预览是否按 180° 方向显示；map_texture_ref/map_texture_size 为战术地图底图纹理及其像素尺寸。
  */
 void ShowCommanderPanel(const State &state,
                         RoboGo::io::MqttClient &mqtt_client,
                         ImTextureRef video_texture_ref,
                         const ImVec2 &video_size,
                         bool video_ready,
+                        bool video_inverted,
                         ImTextureRef map_texture_ref,
                         const ImVec2 &map_texture_size,
                         ImTextureRef map_terrain_texture_ref,

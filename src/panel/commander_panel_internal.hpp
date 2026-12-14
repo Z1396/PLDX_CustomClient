@@ -65,7 +65,7 @@ float DrawBuildings(ImDrawList *dl, ImVec2 p, float width,
                     const std::array<BuildingInfo, 2> &buildings,
                     const RoboGo::ui::hud::Colors &c, ImU32 team_color, bool mirror, float s);
 void DrawLeftColumn(const State &state, ImTextureRef video_texture, const ImVec2 &video_size,
-                    bool video_ready, const Layout &layout, ImDrawList *dl,
+                    bool video_ready, bool video_inverted, const Layout &layout, ImDrawList *dl,
                     const RoboGo::ui::hud::Colors &c, ImU32 ours, ImU32 theirs, float s);
 
 // 中栏（定义在 commander_panel_center.cpp）。

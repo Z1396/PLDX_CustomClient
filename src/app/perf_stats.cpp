@@ -17,12 +17,37 @@ std::atomic<double> g_convert_ms{0.0};
 std::atomic<double> g_upload_ms{0.0};
 std::atomic<double> g_ui_ms{0.0};
 std::atomic<double> g_frame_ms{0.0};
+std::atomic<double> g_main_cpu_ms{0.0};
 std::atomic<double> g_packet_handle_ms{0.0};
 std::atomic<int> g_udp_queue{0};
+std::atomic<int> g_mqtt_queue{0};
+std::atomic<int> g_mqtt_queue_max{0};
+std::atomic<int> g_video_pool_in_use{0};
 std::atomic<uint64_t> g_dropped{0};
 std::atomic<bool> g_visible{false};
 std::atomic<int> g_video_width{0};
 std::atomic<int> g_video_height{0};
+
+// 分位数采样环：写热路径只做一次 relaxed store，不分配、不加锁；
+// 排序与拷贝只发生在 Snapshot（F12 打开时，UI 线程）。
+struct StageSamples {
+    static constexpr std::uint32_t kCapacity = 256;
+    std::array<std::atomic<float>, kCapacity> samples{};
+    std::atomic<std::uint32_t> written{0};  // 单调写计数，用于判断有效样本数
+
+    void Record(const double milliseconds) {
+        const std::uint32_t index = written.fetch_add(1, std::memory_order_relaxed);
+        samples[index % kCapacity].store(static_cast<float>(milliseconds),
+                                         std::memory_order_relaxed);
+    }
+};
+
+StageSamples g_decode_samples;
+StageSamples g_convert_samples;
+StageSamples g_upload_samples;
+StageSamples g_ui_samples;
+StageSamples g_frame_samples;
+StageSamples g_main_cpu_samples;
 
 std::array<std::atomic<std::uint64_t>, kCounterCount> g_video_counters{};
 std::atomic<std::int64_t> g_decode_age_us{-1};
@@ -62,13 +87,57 @@ std::int64_t ElapsedMicros(const std::chrono::steady_clock::time_point start,
     return std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
 }
 
+// 取已排序样本的百分位：ceil(percent% × count) - 1，至少取第 0 个。
+double PercentileOf(const std::array<float, StageSamples::kCapacity> &sorted,
+                    const std::uint32_t count, const std::uint32_t percent) {
+    const std::uint32_t rank = (count * percent + 99U) / 100U;
+    const std::uint32_t index = rank > 0 ? rank - 1U : 0U;
+    return sorted[index < count ? index : count - 1U];
+}
+
+struct StagePercentiles {
+    double p95 = 0.0;
+    double p99 = 0.0;
+};
+
+StagePercentiles SnapshotPercentiles(const StageSamples &stage) {
+    const std::uint32_t written = stage.written.load(std::memory_order_relaxed);
+    const std::uint32_t count = std::min(written, StageSamples::kCapacity);
+    if (count == 0) return {};
+    std::array<float, StageSamples::kCapacity> sorted{};
+    for (std::uint32_t i = 0; i < count; ++i) {
+        sorted[i] = stage.samples[i].load(std::memory_order_relaxed);
+    }
+    std::sort(sorted.begin(), sorted.begin() + count);
+    return {.p95 = PercentileOf(sorted, count, 95), .p99 = PercentileOf(sorted, count, 99)};
+}
+
 }  // namespace
 
-void RecordDecode(const double milliseconds) { Blend(g_decode_ms, milliseconds); }
-void RecordConvert(const double milliseconds) { Blend(g_convert_ms, milliseconds); }
-void RecordUpload(const double milliseconds) { Blend(g_upload_ms, milliseconds); }
-void RecordUi(const double milliseconds) { Blend(g_ui_ms, milliseconds); }
-void RecordFrame(const double milliseconds) { Blend(g_frame_ms, milliseconds); }
+void RecordDecode(const double milliseconds) {
+    Blend(g_decode_ms, milliseconds);
+    g_decode_samples.Record(milliseconds);
+}
+void RecordConvert(const double milliseconds) {
+    Blend(g_convert_ms, milliseconds);
+    g_convert_samples.Record(milliseconds);
+}
+void RecordUpload(const double milliseconds) {
+    Blend(g_upload_ms, milliseconds);
+    g_upload_samples.Record(milliseconds);
+}
+void RecordUi(const double milliseconds) {
+    Blend(g_ui_ms, milliseconds);
+    g_ui_samples.Record(milliseconds);
+}
+void RecordFrame(const double milliseconds) {
+    Blend(g_frame_ms, milliseconds);
+    g_frame_samples.Record(milliseconds);
+}
+void RecordMainCpu(const double milliseconds) {
+    Blend(g_main_cpu_ms, milliseconds);
+    g_main_cpu_samples.Record(milliseconds);
+}
 void RecordPacketHandle(const double milliseconds) { Blend(g_packet_handle_ms, milliseconds); }
 
 void RecordVideoSize(const int width, const int height) {
@@ -97,6 +166,19 @@ void RecordQueues(const int udp_queue_depth) {
 }
 
 void AddDroppedFrame() { g_dropped.fetch_add(1, std::memory_order_relaxed); }
+
+void RecordMqttQueue(const int depth) {
+    g_mqtt_queue.store(depth, std::memory_order_relaxed);
+    // 峰值用 CAS 更新：只有更深时才递增，避免覆盖历史峰值。
+    int previous = g_mqtt_queue_max.load(std::memory_order_relaxed);
+    while (depth > previous &&
+           !g_mqtt_queue_max.compare_exchange_weak(previous, depth, std::memory_order_relaxed)) {
+    }
+}
+
+void RecordVideoPool(const int in_use) {
+    g_video_pool_in_use.store(in_use, std::memory_order_relaxed);
+}
 
 void AddVideoCounter(const Counter counter, const std::uint64_t delta) {
     const auto index = static_cast<std::size_t>(counter);
@@ -152,7 +234,23 @@ Metrics SnapshotAt(const std::chrono::steady_clock::time_point now) {
     m.upload_ms = g_upload_ms.load(std::memory_order_relaxed);
     m.ui_ms = g_ui_ms.load(std::memory_order_relaxed);
     m.frame_ms = g_frame_ms.load(std::memory_order_relaxed);
+    m.main_cpu_ms = g_main_cpu_ms.load(std::memory_order_relaxed);
+    const StagePercentiles decode = SnapshotPercentiles(g_decode_samples);
+    m.decode_p95 = decode.p95;
+    m.decode_p99 = decode.p99;
+    const StagePercentiles convert = SnapshotPercentiles(g_convert_samples);
+    m.convert_p95 = convert.p95;
+    m.convert_p99 = convert.p99;
+    const StagePercentiles upload = SnapshotPercentiles(g_upload_samples);
+    m.upload_p95 = upload.p95;
+    m.upload_p99 = upload.p99;
+    m.ui_p95 = SnapshotPercentiles(g_ui_samples).p95;
+    m.frame_p95 = SnapshotPercentiles(g_frame_samples).p95;
+    m.main_cpu_p95 = SnapshotPercentiles(g_main_cpu_samples).p95;
     m.udp_queue = g_udp_queue.load(std::memory_order_relaxed);
+    m.mqtt_queue = g_mqtt_queue.load(std::memory_order_relaxed);
+    m.mqtt_queue_max = g_mqtt_queue_max.load(std::memory_order_relaxed);
+    m.video_pool_in_use = g_video_pool_in_use.load(std::memory_order_relaxed);
     m.dropped_frames = g_dropped.load(std::memory_order_relaxed);
     std::uint32_t recent = 0;
     for (const std::uint32_t bucket : g_drop_ring) recent += bucket;

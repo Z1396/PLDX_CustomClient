@@ -7,7 +7,7 @@ Test project /root/ACE_RM26_CustomClient/build/linux-release
     Start 3: video_receiver
 3/8 Test #3: video_receiver ...................   Passed    0.92 sec
     Start 4: hevc_encode_matrix
-4/8 Test #4: hevc_encode_matrix ...............   Passed    4.78 sec
+4/8 Test #4: hevc_encode_matrix ...............   Passed    4.68 sec
     Start 5: rune_command
 5/8 Test #5: rune_command .....................   Passed    0.00 sec
     Start 6: p0_features
@@ -15,8 +15,8 @@ Test project /root/ACE_RM26_CustomClient/build/linux-release
     Start 7: sdk_unit
 7/8 Test #7: sdk_unit .........................   Passed    0.04 sec
     Start 8: sdk_video
-8/8 Test #8: sdk_video ........................   Passed    0.38 sec
+8/8 Test #8: sdk_video ........................   Passed    0.40 sec
 
 100% tests passed, 0 tests failed out of 8
 
-Total Test time (real) =   6.14 sec
+Total Test time (real) =   6.05 sec

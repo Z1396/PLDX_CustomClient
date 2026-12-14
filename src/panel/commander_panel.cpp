@@ -185,7 +185,8 @@ void DrawTopBar(const State &state, RoboGo::io::MqttClient &mqtt_client,
  * @note 开一个覆盖全视口、无边框无滚动条的 ImGui 窗口 → 画深色底 + 极淡扫描线 → 画顶栏与左右栏
  *       → 中栏按场地宽高比算地图高度，再依次排 KPI、事件流、关键机制。
  *       所有尺寸来自 ComputeLayout，窗口本身不接收滚动，避免操作手误触。
- * @note 参数：video_* / map_* —— 由 platform_backend 提供的纹理句柄与尺寸，均为只读快照。
+ * @note 参数：video_* / map_* —— 由 platform_backend 提供的纹理句柄与尺寸，均为只读快照；
+ *       video_inverted 表示现场画面预览是否按 180° 方向显示（只影响 UV）。
  * @note 注意：整个函数不写 State，也不持有任何纹理所有权；纹理生命周期归 PlatformBackend。
  */
 void ShowCommanderPanel(const State &state,
@@ -193,6 +194,7 @@ void ShowCommanderPanel(const State &state,
                         ImTextureRef video_texture_ref,
                         const ImVec2 &video_size,
                         bool video_ready,
+                        bool video_inverted,
                         ImTextureRef map_texture_ref,
                         const ImVec2 &map_texture_size,
                         ImTextureRef map_terrain_texture_ref,
@@ -225,7 +227,8 @@ void ShowCommanderPanel(const State &state,
     }
 
     DrawTopBar(state, mqtt_client, layout, dl, colors, s);
-    DrawLeftColumn(state, video_texture_ref, video_size, video_ready, layout, dl, colors, ours, theirs, s);
+    DrawLeftColumn(state, video_texture_ref, video_size, video_ready, video_inverted, layout, dl,
+                   colors, ours, theirs, s);
     DrawRightColumn(state, mqtt_client, video_ready, layout, dl, colors, ours, theirs, s);
 
     // 中栏：地图（项目原设计）/ KPI / 事件流与关键机制。

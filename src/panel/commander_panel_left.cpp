@@ -6,6 +6,7 @@
 #include "imgui.h"
 #include "app/team_util.hpp"   // WeAreRed
 #include "ui/hud_primitives.hpp"
+#include "ui/video_uv.hpp"     // 图传 180° 方向修正（UV 翻转）
 
 #include <algorithm>
 #include <cstdio>
@@ -62,7 +63,7 @@ void DrawResources(const State &state, ImDrawList *dl, ImVec2 p, float width,
 //       无信号时画深色底 + 取景环 + 四角框，保证控件位置始终可见。
 // 参数：ready —— 由 IsVideoDisplayReady 判定的「纹理有效且 250ms 内刷新过」。
 void DrawVideoPreview(ImTextureRef texture, const ImVec2 &texture_size, bool ready,
-                      ImDrawList *dl, ImVec2 p, float width, float height,
+                      bool inverted, ImDrawList *dl, ImVec2 p, float width, float height,
                       const Colors &c, float s) {
     const ImVec2 q(p.x + width, p.y + height);
     dl->AddRectFilled(p, q, IM_COL32(13, 18, 26, 255), kCardRadius * s);
@@ -84,6 +85,7 @@ void DrawVideoPreview(ImTextureRef texture, const ImVec2 &texture_size, bool rea
             uv0.y = (1.0f - visible) * 0.5f;
             uv1.y = 1.0f - uv0.y;
         }
+        RoboGo::ui::FlipUv180(inverted, uv0, uv1);  // 先裁切再整体翻转，方向与主画面一致
         dl->AddImage(texture, p, q, uv0, uv1);
     } else {
         const float arm = 18.0f * s;
@@ -171,8 +173,9 @@ float DrawBuildings(ImDrawList *dl, const ImVec2 p, const float width,
 }
 
 void DrawLeftColumn(const State &state, const ImTextureRef video_texture, const ImVec2 &video_size,
-                    const bool video_ready, const Layout &layout, ImDrawList *dl,
-                    const Colors &c, const ImU32 ours, const ImU32 theirs, const float s) {
+                    const bool video_ready, const bool video_inverted, const Layout &layout,
+                    ImDrawList *dl, const Colors &c, const ImU32 ours, const ImU32 theirs,
+                    const float s) {
     const ImVec2 base = At(layout, layout.left_x, layout.col_y);
     const float w = layout.left_w;
     float y = 0.0f;
@@ -191,7 +194,7 @@ void DrawLeftColumn(const State &state, const ImTextureRef video_texture, const 
     SectionLabel(dl, ImVec2(base.x, base.y + y), w, c, "现场画面", "UDP 图传");
     y += kSectH * s;
     const float preview_h = std::max(base.y + layout.col_h - (base.y + y) - 4.0f * s, 170.0f * s);
-    DrawVideoPreview(video_texture, video_size, video_ready, dl,
+    DrawVideoPreview(video_texture, video_size, video_ready, video_inverted, dl,
                      ImVec2(base.x, base.y + y), w, preview_h, c, s);
 }
 

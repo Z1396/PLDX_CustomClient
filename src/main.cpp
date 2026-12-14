@@ -48,6 +48,7 @@ int RunMain(const std::vector<std::string> &args) {  // args 为命令行参数�
 /**
  * @brief Linux 标准程序入口(main)。
  * @note 思路：直接接收 argc/argv，转发给 RunMain 启动主流程。
+ *
  */
 int main(const int argc, char *argv[]) {
     return RunMain(CollectCommandLineArgs(argc, argv));  // 收集标准参数后进入主流程

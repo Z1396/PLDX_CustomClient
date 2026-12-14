@@ -21,9 +21,24 @@ struct Metrics {
     double upload_ms = 0.0;      // 纹理上传耗时（含等待拷贝完成的 GPU 时间）
     double ui_ms = 0.0;          // 界面构建耗时
     double frame_ms = 0.0;       // 整帧耗时
+    double main_cpu_ms = 0.0;    // 主线程纯 CPU 耗时（事件泵 -> ImGui::Render，不含 Present 等待）
     float fps = 0.0f;            // 渲染帧率
 
+    // 最近 256 个样本的分位数：滑动平均值会被偶发尖峰/低负载稀释，长尾必须看 P95/P99。
+    double decode_p95 = 0.0;
+    double decode_p99 = 0.0;
+    double convert_p95 = 0.0;
+    double convert_p99 = 0.0;
+    double upload_p95 = 0.0;
+    double upload_p99 = 0.0;
+    double ui_p95 = 0.0;
+    double frame_p95 = 0.0;
+    double main_cpu_p95 = 0.0;
+
     int udp_queue = 0;           // 待显示 RGBA 帧队列深度
+    int mqtt_queue = 0;          // 本轮消费前 MQTT 下行队列积压
+    int mqtt_queue_max = 0;      // 启动以来 MQTT 下行队列最大积压
+    int video_pool_in_use = 0;   // 视频帧池已借出、尚未归还的缓冲数
     uint64_t dropped_frames = 0; // 显示队列累计丢弃的旧帧
     int recent_drops = 0;        // 最近 10 秒丢弃帧速率合计（沿用旧面板口径）
     int video_width = 0;
@@ -75,8 +90,11 @@ void RecordConvert(double milliseconds);
 void RecordUpload(double milliseconds);
 void RecordUi(double milliseconds);
 void RecordFrame(double milliseconds);
+void RecordMainCpu(double milliseconds);
 void RecordVideoSize(int width, int height);
 void RecordQueues(int udp_queue_depth);
+void RecordMqttQueue(int depth);
+void RecordVideoPool(int in_use);
 void RecordPacketHandle(double milliseconds);
 void AddDroppedFrame();
 

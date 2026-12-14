@@ -253,13 +253,15 @@ add_executable(RoboGo
     src/io/serial_controller.cpp
     src/io/video_stream_receiver.cpp
     src/state/timed_state.cpp
-    src/video/rgba_image_transform.cpp
     src/video/video_types.cpp
     src/video/video_stats.cpp
     src/video/video_decoder.cpp
     src/video/video_shards_manager.cpp
     src/video/video_stream_manager.cpp
     src/platform/linux_platform_backend.cpp
+    src/platform/vulkan_texture.cpp
+    src/platform/vulkan_texture_static.cpp
+    src/platform/vulkan_texture_video.cpp
     src/resource/resources.cpp
     gen/messages.pb.cc
     ${EMBEDDED_RESOURCE_SOURCES}
@@ -378,7 +380,6 @@ add_executable(VideoReceiverTests
     src/video/video_types.cpp
     src/video/video_decoder.cpp
     src/video/video_stats.cpp
-    src/video/rgba_image_transform.cpp
     src/app/perf_stats.cpp
     src/logging/logging.cpp
     ${EMBEDDED_RESOURCE_SOURCES}

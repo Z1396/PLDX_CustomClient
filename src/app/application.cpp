@@ -23,7 +23,6 @@ extern "C" {  // FFmpeg 为 C 接口，需按 C 链接方式包含
 #include "keyboard_mouse_state_manager.hpp"  // 键鼠状态采集与管理(供 update_keyboard_mouse_state 使用)
 #include "perf_stats.hpp"  // 性能指标采集(解码/转换/上传/渲染耗时、队列深度)
 #include "main_window.hpp"  // 主窗口/主界面绘制(ShowMainWindow)
-#include "video/rgba_image_transform.hpp"  // RGBA 缓冲变换工具(如 180 度旋转)
 #include "video/video_stream_manager.hpp"  // UDP 视频流管理器：绑定端口并解出 AVFrame 回调
 #include "io/controller_input.hpp"  // 外接 RS232 手柄的载荷解码与按键映射（纯逻辑）
 #include "io/command_actions.hpp"  // UI 动作门面（面板不再直接依赖 command_sender）
@@ -44,7 +43,7 @@ using RoboGo::app::TrimAscii;       // 统一的首尾空白裁剪
 namespace perf = RoboGo::app::perf;
 namespace video = RoboGo::video;
 
-constexpr bool kDefaultInvertUdpVideo = false; // UDP 视频是否默认做 180 度旋转
+constexpr bool kDefaultInvertUdpVideo = false; // UDP 视频是否默认按 180° 方向显示（只改绘制 UV）
 
 /**
  * @brief 返回默认的 MQTT 服务器地址。
@@ -106,7 +105,6 @@ enum class VideoConvertError {
     UnsupportedPixelFormat,
     SwsContextFailed,
     IncompleteConversion,
-    RotationFailed,
 };
 
 [[nodiscard]] const char *ToString(const VideoConvertError error) noexcept {
@@ -115,23 +113,15 @@ enum class VideoConvertError {
         case VideoConvertError::UnsupportedPixelFormat: return "unsupported pixel format";
         case VideoConvertError::SwsContextFailed:       return "sws context creation failed";
         case VideoConvertError::IncompleteConversion:   return "incomplete conversion";
-        case VideoConvertError::RotationFailed:         return "rotation failed";
     }
     return "unknown";
 }
 
 // AvFrameRgbaConverter —— 将 FFmpeg 解码得到的 AVFrame(YUV) 转换为 RGBA 像素缓冲，
-// 并按需做 180 度旋转；内部复用 sws 缩放/色彩转换上下文以避免每帧重建。
-class AvFrameRgbaConverter {  // 只在 IO 线程的帧回调里使用，故内部不加锁(单个原子开关除外)
-public:  // 对外只暴露"转换"与"翻转开关"
-    /**
-     * @brief 构造转换器并设定初始是否做 180 度旋转。
-     * @note 思路：保存翻转开关，sws 上下文延迟到首次 convert 时按帧尺寸惰性创建并复用。参数 invert_udp_video(原子bool)：是否对 UDP 视频做 180
-     *        度旋转。
-     */
-    explicit AvFrameRgbaConverter(const bool invert_udp_video)  // explicit：避免 bool 被隐式转换为转换器
-        : invert_udp_video_(invert_udp_video) {  // 直接初始化原子成员(原子的拷贝构造被删除，只能用初始化列表)
-    }  // 构造函数结束(空函数体：sws 上下文留待首次 convert 创建)
+// 并复用像素缓冲池；画面 180° 翻转由绘制时的 UV 完成，不在这里碰像素。
+class AvFrameRgbaConverter {  // 只在 IO 线程的帧回调里使用，故内部不加锁(池访问除外)
+public:  // 对外只暴露"转换"与帧池
+    AvFrameRgbaConverter() = default;  // 无内部线程配置，默认构造即可
 
     /**
      * @brief 析构时释放 sws 上下文，防止内存泄漏。
@@ -151,6 +141,7 @@ public:  // 对外只暴露"转换"与"翻转开关"
      *        全部填 0，而紧接着 sws_scale 又整帧覆盖它——实测这次清零要 0.71ms/帧（本机 1920x1080）。
      */
     [[nodiscard]] VideoFrame AcquireFrame(const int width, const int height) {
+        frames_in_use_.fetch_add(1, std::memory_order_relaxed);  // 借出计数：在管道里流通的缓冲
         std::vector<uint8_t> buffer;  // 待复用的像素缓冲
         {
             std::lock_guard<std::mutex> lock(frame_pool_mutex_);  // 解码线程取、渲染线程还，需要互斥
@@ -176,6 +167,7 @@ public:  // 对外只暴露"转换"与"翻转开关"
      * @note 说明：池容量有上限，超出部分直接随帧销毁，避免异常情况下把显存/内存一直攥着。
      */
     void ReleaseFrame(VideoFrame &&frame) {
+        frames_in_use_.fetch_sub(1, std::memory_order_relaxed);  // 归还计数：池满直接丢弃时缓冲已不在管道里
         std::lock_guard<std::mutex> lock(frame_pool_mutex_);  // 与 AcquireFrame 共用同一把锁
         if (frame_pool_.size() >= kMaxPooledFrames) {  // 池已满
             return;  // 直接丢弃（析构会释放这块内存）
@@ -184,8 +176,13 @@ public:  // 对外只暴露"转换"与"翻转开关"
     }
 
     /**
+     * @brief 当前已借出、尚未归还的像素缓冲数量（性能面板用）。
+     */
+    [[nodiscard]] int PoolInUse() const { return frames_in_use_.load(std::memory_order_relaxed); }
+
+    /**
      * @brief 把一帧 YUV AVFrame 转换为 RGBA 的 VideoFrame。
-     * @note 思路：校验入参 -> 准备 sws 上下文 -> 分配 RGBA 缓冲 -> sws_scale 转换 -> 按需 180 度旋转。
+     * @note 思路：校验入参 -> libyuv SIMD 转换（失败回落 sws）-> 输出 RGBA。
      * @return 成功返回像素数据，失败返回带具体原因的 unexpected。AVFrame（libavutil）：存放【解码之后、未压缩的原始画面/音频】的容器，即 YUV 帧载体，与 AVPacket
      *        成对。AVPacket：压缩数据（H.264 码流包，输入给解码器）AVFrame：解码出来的裸数据（YUV/RGB，解码器输出）
      */
@@ -256,28 +253,8 @@ public:  // 对外只暴露"转换"与"翻转开关"
                 return std::unexpected(VideoConvertError::IncompleteConversion);  // 转换不完整则丢弃该帧
             }
         }
-        // 按开关决定是否对 RGBA 缓冲做 180 度旋转(图传画面方向修正)。
-        if (!RoboGo::video::ApplyRgba180Rotation(video_frame.buffer,  // 就地旋转 RGBA 缓冲
-                                                 video_frame.width,  // 宽(像素)
-                                                 video_frame.height,  // 高(像素)
-                                                 invert_udp_video_.load(std::memory_order_relaxed))) {  // relaxed：仅读一个开关，无跨变量同步需求
-            return std::unexpected(VideoConvertError::RotationFailed);  // 旋转失败(如尺寸与缓冲不匹配)同样丢弃
-        }
+        // 180° 方向翻转不在这里做：绘制时把 UV 首尾对调即可，解码线程不再多扫一遍 8MB 像素。
         return video_frame; // 返回转换完成的帧
-    }
-
-    /**
-     * @brief 运行时切换是否做 180 度旋转。
-     */
-    void SetInvertUdpVideo(const bool enabled) {  // UI 线程调用，IO 线程读取
-        invert_udp_video_.store(enabled, std::memory_order_relaxed); // 原子写入，relaxed 足够(仅传递开关)
-    }
-
-    /**
-     * @brief 查询当前是否启用 180 度旋转。
-     */
-    [[nodiscard]] bool IsInvertUdpVideoEnabled() const {  // nodiscard：返回值有意义，不应被忽略
-        return invert_udp_video_.load(std::memory_order_relaxed); // 原子读取当前开关值
     }
 
 private:  // 内部状态
@@ -285,7 +262,7 @@ private:  // 内部状态
     std::mutex frame_pool_mutex_;                       // 保护 frame_pool_ 的互斥量
     std::vector<std::vector<uint8_t>> frame_pool_;      // 空闲像素缓冲池（每个约 8MB）
     SwsContext *sws_context_ = nullptr; // sws 上下文(惰性创建并复用，仅作 libyuv 失败时的兜底)
-    std::atomic<bool> invert_udp_video_ = false; // 180 度旋转开关(跨线程读写)
+    std::atomic<int> frames_in_use_{0}; // 已借出缓冲数（解码线程加、渲染线程减）
     bool libyuv_logged_ = false; // 是否已记录一次 libyuv 路径启用日志（仅解码线程访问）
 };
 
@@ -398,8 +375,10 @@ public:  // 构造初始化各组件，之后由主循环调用 ProcessMessages 
      * @note 思路：成员初始化列表中依次构造转换器、MQTT 客户端、视频流管理器、串口控制器，最后创建一个专用线程运行 Asio io_context。
      */
     explicit BackgroundServices(const LaunchOptions &options)  // explicit：防止 LaunchOptions 被隐式转换
-        :   // AvFrameRgbaConverterUDP udp_frame_converter_帧转换器(带初始旋转开关)
-            udp_frame_converter_(options.invert_udp_video),
+        :   // 图传方向开关：从启动参数取初值，绘制时统一按它翻转 UV
+            udp_video_inverted_(options.invert_udp_video),
+            // UDP 帧转换器：YUV->RGBA 与像素缓冲池
+            udp_frame_converter_(),
             // MQTT 客户端：连接裁判系统；收到消息时投递到主线程消息队列。
             mqtt_client_(io_context_,  // 共用本类的 io_context
                         options.mqtt_host,  // 解析后的 broker 主机
@@ -513,17 +492,17 @@ public:  // 构造初始化各组件，之后由主循环调用 ProcessMessages 
     }
 
     /**
-     * @brief 设置 UDP 视频是否 180 度旋转。
+     * @brief 设置 UDP 视频显示方向（180°）。
      */
-    void SetUdpVideoInverted(const bool enabled) {  // 转调转换器内部的原子开关
-        udp_frame_converter_.SetInvertUdpVideo(enabled);  // IO 线程下一帧起生效
+    void SetUdpVideoInverted(const bool enabled) {  // UI 线程写入、主线程绘制时读取
+        udp_video_inverted_.store(enabled, std::memory_order_relaxed);  // 下一帧绘制起生效
     }
 
     /**
-     * @brief 查询 UDP 视频是否 180 度旋转。
+     * @brief 查询 UDP 视频是否 180° 显示。
      */
     [[nodiscard]] bool IsUdpVideoInverted() const {  // const：查询不改状态
-        return udp_frame_converter_.IsInvertUdpVideoEnabled();  // 读取原子开关
+        return udp_video_inverted_.load(std::memory_order_relaxed);  // 读取原子开关
     }
 
     /**
@@ -531,6 +510,7 @@ public:  // 构造初始化各组件，之后由主循环调用 ProcessMessages 
      * @note 思路：循环从无锁队列取出消息交给 HandleMqttMessage 分发（只做解析与写 State，不在这里做重活）。
      */
     void ProcessMessages(State &state) {  // 每帧调用一次，必须取空以免积压
+        perf::RecordMqttQueue(message_queue_.size_approx());  // 消费前积压：持续 >0 说明下行到达快过主线程消化
         std::pair<std::string, std::string> message;  // 复用的出参，避免每条消息都构造新对象
         while (message_queue_.try_dequeue(message)) { // 直到队列取空
             HandleMqttMessage(state,                        // 状态引用，避免拷贝
@@ -582,6 +562,11 @@ public:  // 构造初始化各组件，之后由主循环调用 ProcessMessages 
      * @brief 查询 UDP 视频队列当前积压（供性能面板显示）。
      */
     [[nodiscard]] int UdpVideoQueueDepth() const { return video_frame_queue_.size_approx(); }
+
+    /**
+     * @brief 查询视频帧池当前借出的缓冲数（供性能面板显示）。
+     */
+    [[nodiscard]] int VideoPoolInUse() const { return udp_frame_converter_.PoolInUse(); }
 
     /**
      * @brief 合成视频源——按 60fps 往 UDP 队列灌入渐变画面。为什么需要：没有图传/没有机器人时，解码、帧池、上传、渲染这几段代码根本走不到，改了视频链路却无法验证。加一个开关就能纯本地把整条管线跑起来。
@@ -643,12 +628,15 @@ private:  // 内部工具与成员
     /**
      * @brief 从队列中取出最后一帧(排空队列，仅保留最新)。
      */
-    static std::optional<VideoFrame> TakeLatestFrame(moodycamel::ReaderWriterQueue<VideoFrame> &queue) {  // static：不依赖实例状态
+    std::optional<VideoFrame> TakeLatestFrame(moodycamel::ReaderWriterQueue<VideoFrame> &queue) {  // 非静态：被顶掉的旧帧要归还帧池
         std::optional<VideoFrame> latest_frame;  // 为空表示队列本来就空
         VideoFrame video_frame;  // 复用的中转对象
         // try_dequeue 是**非阻塞**接口：队列空时立即返回 false，不会卡住调用线程。
         // （要阻塞等新帧得用 wait_dequeue，这里是刻意不等的——渲染线程不能被视频饿死。）
         while (queue.try_dequeue(video_frame)) { // 持续取，直到取空
+            if (latest_frame.has_value()) {  // 还没上屏就被更新的帧顶掉
+                udp_frame_converter_.ReleaseFrame(std::move(*latest_frame));  // 归还缓冲，避免帧池借出计数虚增
+            }
             latest_frame = std::move(video_frame); // 始终用更新的帧覆盖
         }
         return latest_frame;  // 返回最后一帧(可能为空)
@@ -658,6 +646,7 @@ private:  // 内部工具与成员
     boost::asio::io_context video_io_context_; // 视频专用 Asio 事件循环（UDP 收包）
     moodycamel::ReaderWriterQueue<std::pair<std::string, std::string>> message_queue_; // MQTT 消息队列
     moodycamel::ReaderWriterQueue<VideoFrame> video_frame_queue_; // UDP 视频帧队列
+    std::atomic<bool> udp_video_inverted_{false}; // UDP 视频是否按 180° 显示（只影响绘制 UV）
     AvFrameRgbaConverter udp_frame_converter_; // YUV->RGBA 转换器
     RoboGo::io::MqttClient mqtt_client_; // MQTT 客户端
     RoboGo::video::VideoStreamManager video_stream_manager_; // UDP 视频流管理器
@@ -704,7 +693,7 @@ void UploadLatestVideoFrames(RoboGo::platform::PlatformBackend &platform_backend
 }
 
 /**
- * @brief 切换 UDP 视频的 180 度旋转开关，并记录日志。
+ * @brief 切换 UDP 视频的 180° 显示方向，并记录日志。
  */
 void ToggleUdpVideoInversion(State &state, BackgroundServices &background_services) {  // 键鼠快捷键与界面按钮共用
     const bool udp_video_inverted = !background_services.IsUdpVideoInverted(); // 取反当前开关
@@ -712,7 +701,7 @@ void ToggleUdpVideoInversion(State &state, BackgroundServices &background_servic
     AppendSystemLog(state,  // 写系统日志
                     0,  // 0=普通信息
                     udp_video_inverted  // 按最终状态选择提示文案
-                            ? "UDP 视频方向已切换为 180 度旋转。" // 开启提示
+                            ? "UDP 视频方向已切换为 180 度翻转显示。" // 开启提示
                             : "UDP 视频方向已切换为正常方向。"); // 关闭提示
 }
 
@@ -941,6 +930,7 @@ int RunApplication(platform::PlatformBackend &platform_backend, const LaunchOpti
             UploadLatestVideoFrames(platform_backend, // 上传 UDP 视频的最新帧
                                     background_services,  // 后台服务，用于获取视频帧
                                     last_udp_frame_time);  // 最近一次 UDP 视频帧时间
+            perf::RecordVideoPool(background_services.VideoPoolInUse());  // 帧池借出量：长期接近队列上限说明回收路径有积压
 
             if (!platform_backend.BeginFrame()) { // 准备本帧(窗口最小化等可跳过)
                 continue; // 跳过本帧渲染，下一轮继续
@@ -954,7 +944,7 @@ int RunApplication(platform::PlatformBackend &platform_backend, const LaunchOpti
             // 【2027 变更】英雄部署模式已删除，不再有"第二路主画面"的概念：主画面恒为 UDP 图传，
             // CustomByteBlock 解码链路已整体移除（产物本就未上屏），故现在只剩 UDP 一路。
 
-            // 按 I 键(且非文本输入)切换 UDP 视频 180 度旋转。
+            // 按 I 键(且非文本输入)切换 UDP 视频 180° 显示方向。
             if (ImGui::IsKeyPressed(ImGuiKey_I, false) && !ImGui::GetIO().WantTextInput) {  // 避免在输入框里打字时误触发
                 ToggleUdpVideoInversion(state, background_services);  // 翻转并记录日志
             }
@@ -990,7 +980,7 @@ int RunApplication(platform::PlatformBackend &platform_backend, const LaunchOpti
                     udp_video_texture.texture_ref,  // UDP 纹理句柄
                     udp_video_texture.size,  // UDP 纹理尺寸
                     udp_video_display_ready,  // UDP 是否可显示
-                    background_services.IsUdpVideoInverted(),  // 当前旋转开关
+                    background_services.IsUdpVideoInverted(),  // 当前显示方向开关
                     mini_map_texture.texture_ref,  // 小地图纹理句柄
                     mini_map_texture.size,  // 小地图纹理尺寸
                     mini_map_terrain_texture.texture_ref,  // 地形分层叠加层句柄
@@ -1003,6 +993,9 @@ int RunApplication(platform::PlatformBackend &platform_backend, const LaunchOpti
             update_keyboard_mouse_state(background_services.mqtt_client()); // 采集并上报键鼠(75Hz 限频)
 
             ImGui::Render(); // 生成 ImGui 绘制数据
+            // 主线程纯 CPU 耗时：事件泵 -> 绘制数据生成，排除 RenderFrame 里的 Present/垂直同步等待。
+            perf::RecordMainCpu(std::chrono::duration<double, std::milli>(
+                                        std::chrono::steady_clock::now() - frame_start).count());
             platform_backend.RenderFrame(ImGui::GetDrawData()); // 提交到屏幕
 
             // 整帧耗时 = 事件泵 -> Present 返回。这就是操作手实际感受到的"一帧有多久"。

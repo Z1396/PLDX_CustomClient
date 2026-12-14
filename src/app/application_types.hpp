@@ -59,7 +59,7 @@ struct LaunchOptions {  // 原始字符串参数与解析结果并存，便于�
     std::string mqtt_host; // 解析出的 MQTT 主机地址
     std::string mqtt_port; // 解析出的 MQTT 端口字符串
     int parsed_video_port = 0; // 解析出的 UDP 视频端口(整数)
-    bool invert_udp_video = false; // 是否将 UDP 视频做 180 度旋转
+    bool invert_udp_video = false; // 是否将 UDP 视频按 180° 方向显示（绘制时 UV 翻转）
     std::string capture_mode = "mqtt"; // 网络抓包档位(off/mqtt/all)，默认只抓 MQTT
     bool video_test = false; // 是否启用合成视频源(--video-test)：没有图传时可用来验证渲染/上传链路
     bool mqtt_subscribe_qos1 = true; // 下行订阅 QoS：true=QoS1(默认)，false=QoS0 回退(--mqtt-qos0)

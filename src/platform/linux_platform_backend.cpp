@@ -11,6 +11,7 @@
 #include "imgui_impl_vulkan.h"
 // [/pch-split]
 #include "platform/platform_backend.hpp"  // 包含平台后端抽象接口声明（PlatformBackend 基类、TextureView、TextureSlot 等）
+#include "platform/vulkan_texture.hpp"  // 纹理资源管理（图像/视图/显存/上传环）独立模块
 #include "app/imgui_setup.hpp"  // 包含 ImGui 通用初始化与字体加载函数声明
 #include "logging/logging.hpp"  // 包含 spdlog 日志宏，用于输出运行期诊断信息
 
@@ -37,38 +38,6 @@ bool ShouldForceX11ForWsl() {
     return is_wsl && wayland != nullptr && wayland[0] != '\0'
            && display != nullptr && display[0] != '\0';
 }
-
-// LinuxVideoTexture —— 单张视频纹理：Vulkan 图像、图像视图、显存、ImGui 描述符集与尺寸状态。
-// 动态视频纹理还会额外持有一整套常驻上传资源（staging buffer / 命令缓冲 / 围栏），
-// 这样每帧上传只需 memcpy + 记录命令 + 提交，不再反复创建/销毁 Vulkan 对象。
-struct LinuxVideoTexture {
-    VkImage image = VK_NULL_HANDLE;  // Vulkan 图像对象，纹理像素数据的载体
-    VkImageView view = VK_NULL_HANDLE;  // 图像视图，着色器访问图像时的解释方式
-    VkDeviceMemory memory = VK_NULL_HANDLE;  // 绑定到图像的设备显存，需手动释放
-    VkDescriptorSet descriptor_set = VK_NULL_HANDLE;  // ImGui 描述符集，作为 ImTextureID 供 UI 采样
-    VkBuffer staging_buffer = VK_NULL_HANDLE;  // 常驻主机可见暂存缓冲（仅动态纹理）
-    VkDeviceMemory staging_memory = VK_NULL_HANDLE;  // 暂存缓冲绑定的主机可见显存
-    void *staging_mapped = nullptr;  // 创建时映射一次，后续每帧直接写入
-    bool staging_needs_flush = false;  // 非 HOST_COHERENT 内存需要在提交前手动 flush
-    VkCommandBuffer upload_command = VK_NULL_HANDLE;  // 常驻上传命令缓冲（每次 reset 后重录）
-    VkFence upload_fence = VK_NULL_HANDLE;  // 上传完成围栏（不支持时间线信号量时使用）
-    bool upload_pending = false;  // 是否已有提交但尚未等待的上传
-    uint64_t upload_value = 0;  // 最近一次上传提交对应的时间线值
-    uint64_t last_render_value = 0;  // 最近一次采样该纹理的渲染提交对应的时间线值
-    int width = 0;  // 纹理宽度（像素）
-    int height = 0;  // 纹理高度（像素）
-    bool ready = false;  // 纹理已创建且有有效帧数据、可供渲染使用的标志
-};
-
-// LinuxDynamicTextureSet —— 动态视频纹理环：轮换使用多张常驻纹理，避免每帧重建 Vulkan 资源。
-struct LinuxDynamicTextureSet {
-    static constexpr std::size_t kRingSize = 3;  // 3 槽位：上传、渲染、GPU 在途各留余量
-    std::array<LinuxVideoTexture, kRingSize> textures;  // 轮换使用的常驻视频纹理
-    std::size_t current_index = 0;  // 当前用于渲染显示的那张纹理下标
-    std::size_t next_index = 1;  // 下一帧待写入上传数据的纹理下标
-    int width = 0;  // 当前纹理环的像素宽度（0 表示尚未创建）
-    int height = 0;  // 当前纹理环的像素高度
-};
 
 // LinuxPlatformBackend —— PlatformBackend 的 Linux 实现：GLFW 窗口 + Vulkan，承载所有 Vulkan 资源管理。
 class LinuxPlatformBackend final : public RoboGo::platform::PlatformBackend {
@@ -192,9 +161,10 @@ public:  // 以下为 PlatformBackend 接口的公开实现
         VkResult err = vkDeviceWaitIdle(device_);  // 阻塞直到设备完成所有命令
         CheckVkResult(err);  // 检查等待结果
 
-        DestroyDynamicTextureSet(udp_video_textures_);  // 销毁 UDP 双缓冲纹理
-        DestroyVulkanTexture(mini_map_texture_);  // 销毁小地图纹理
-        DestroyVulkanTexture(mini_map_terrain_texture_);  // 销毁地形分层叠加层纹理
+        if (textures_) {
+            textures_->Shutdown();  // 销毁动态纹理环、静态纹理与时间线信号量
+            textures_.reset();  // 释放纹理管理器（必须在 ImGui/Vulkan 销毁前完成）
+        }
 
         ImGui_ImplVulkan_Shutdown();  // 关闭 ImGui Vulkan 后端
         ImGui_ImplGlfw_Shutdown();  // 关闭 ImGui GLFW 后端
@@ -301,50 +271,30 @@ public:  // 以下为 PlatformBackend 接口的公开实现
      * @return true 上传成功，false 槽位不支持或上传失败。
      */
     [[nodiscard]] bool UploadTexture(const RoboGo::app::TextureSlot slot, const RoboGo::app::VideoFrame &frame) override {
-        switch (slot) {  // 按纹理槽类型分流到不同的上传实现
-            case RoboGo::app::TextureSlot::UdpVideo:  // UDP 图传视频槽
-                return UploadDynamicTexture(udp_video_textures_, frame);  // UDP 视频走双缓冲动态纹理上传
-            case RoboGo::app::TextureSlot::MiniMap:  // 小地图槽
-                return UploadStaticTexture(mini_map_texture_, frame.buffer.data(), frame.width, frame.height);  // 小地图内容变化不频繁，走静态纹理上传
-            case RoboGo::app::TextureSlot::MiniMapTerrain:  // 地形叠层只接受已解码图像
-                return false;  // 视频帧不能写入地形叠层纹理，明确拒绝
+        if (slot != RoboGo::app::TextureSlot::UdpVideo) {
+            return false;
         }
-        return false;  // 未知槽位或不支持，返回失败
+        return textures_ && textures_->UploadVideoFrame(frame);
     }  // 结束 UploadTexture（视频帧重载）
 
     /**
      * @brief 从解码后的图像上传纹理（仅小地图槽支持该重载）。
-     * @param slot 目标纹理槽（仅 MiniMap）；image —— 已解码图像像素数据。
-     * @note 思路：仅 MiniMap 槽接受 DecodedImage，其余槽直接拒绝。
+     * @param slot 目标纹理槽（仅 MiniMap / MiniMapTerrain）；image —— 已解码图像像素数据。
+     * @note 思路：静态纹理上传已收敛到 VulkanTextureManager，本后端只做槽位合法性转发。
      * @return true 上传成功，false 槽位不支持或上传失败。
      */
     [[nodiscard]] bool UploadTexture(const RoboGo::app::TextureSlot slot, const RoboGo::resource::DecodedImage &image) override {
-        // 两张静态图：小地图底图、地形分层叠加层。都只在启动时上传一次。
-        if (slot == RoboGo::app::TextureSlot::MiniMap) {  // 小地图底图
-            return UploadStaticTexture(mini_map_texture_, image.pixels.data(), image.width, image.height);  // 把解码出的像素上传为小地图静态纹理
-        }
-        if (slot == RoboGo::app::TextureSlot::MiniMapTerrain) {  // 地形分层叠加层（按 M 键开关）
-            return UploadStaticTexture(mini_map_terrain_texture_, image.pixels.data(), image.width, image.height);  // 上传为叠加层静态纹理
-        }
-        return false;  // 视频槽不接受已解码图像
+        return textures_ && textures_->UploadStaticImage(slot, image);
     }  // 结束 UploadTexture（解码图像重载）
 
     /**
      * @brief 获取指定纹理槽当前应显示的纹理视图。
      * @param slot 目标纹理槽。
-     * @note 思路：动态纹理取 current_index 指向的一张，静态纹理直接取 mini_map_texture_。
+     * @note 思路：纹理状态由 VulkanTextureManager 维护，本后端只转发查询。
      * @return TextureView（描述符集句柄 + 尺寸）；若无有效纹理返回空视图。
      */
     [[nodiscard]] RoboGo::app::TextureView GetTextureView(const RoboGo::app::TextureSlot slot) const override {
-        switch (slot) {  // 按槽位返回对应的纹理视图
-            case RoboGo::app::TextureSlot::UdpVideo:  // UDP 视频槽
-                return BuildTextureView(udp_video_textures_.textures[udp_video_textures_.current_index]);  // 取当前正在显示的那一张 UDP 纹理
-            case RoboGo::app::TextureSlot::MiniMap:  // 小地图槽
-                return BuildTextureView(mini_map_texture_);  // 小地图是静态纹理，直接取它
-            case RoboGo::app::TextureSlot::MiniMapTerrain:  // 地形分层叠加槽
-                return BuildTextureView(mini_map_terrain_texture_);  // 叠加层同样是静态纹理
-        }
-        return {};  // 未命中任何槽位，返回空视图
+        return textures_ ? textures_->GetTextureView(slot) : RoboGo::app::TextureView{};
     }
 
 private:  // 以下为内部实现细节，不对外暴露
@@ -403,47 +353,6 @@ private:  // 以下为内部实现细节，不对外暴露
             }
         }
         return false;  // 未找到
-    }
-
-    /**
-     * @brief 依据类型过滤位与所需内存属性，找到合适的物理设备内存类型索引。
-     * @param type_filter 资源要求的内存类型位掩码；properties —— 期望的内存属性（如 DEVICE_LOCAL / HOST_VISIBLE）。
-     * @note 思路：遍历物理设备内存类型，同时满足属性标志与类型过滤位则返回索引。
-     * @return 匹配的内存类型索引；若都不匹配返回 (uint32_t)-1（调用方应视为错误）。
-     */
-    [[nodiscard]] uint32_t FindMemoryType(const uint32_t type_filter, const VkMemoryPropertyFlags properties) const {
-        VkPhysicalDeviceMemoryProperties memory_properties;  // 物理设备内存属性
-        vkGetPhysicalDeviceMemoryProperties(physical_device_, &memory_properties);  // 查询设备可用内存类型
-        for (uint32_t i = 0; i < memory_properties.memoryTypeCount; ++i) {  // 遍历物理设备的全部内存类型
-            if ((memory_properties.memoryTypes[i].propertyFlags & properties) == properties  // 属性位必须完整包含期望的属性
-                && (type_filter & (1u << i))) {  // 并且该内存类型必须在资源允许的掩码内
-                return i;  // 命中则返回该内存类型索引
-            }
-        }
-        return static_cast<uint32_t>(-1);  // 无匹配时返回 -1，调用方应视为错误
-    }
-
-    /**
-     * @brief 分配下一个时间线信号量值（只在主线程提交路径调用）。
-     */
-    [[nodiscard]] uint64_t AllocateTimelineValue() {
-        return ++video_timeline_value_;
-    }
-
-    /**
-     * @brief 在 CPU 侧等待时间线信号量达到指定值。
-     * @note 未启用时间线信号量时直接返回 true，由围栏路径负责同步。
-     */
-    [[nodiscard]] bool WaitTimelineValue(const uint64_t value) const {
-        if (!timeline_supported_ || value == 0 || video_timeline_ == VK_NULL_HANDLE) {
-            return true;
-        }
-        VkSemaphoreWaitInfo wait_info = {};
-        wait_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
-        wait_info.semaphoreCount = 1;
-        wait_info.pSemaphores = &video_timeline_;
-        wait_info.pValues = &value;
-        return vkWaitSemaphores(device_, &wait_info, UINT64_MAX) == VK_SUCCESS;
     }
 
     /**
@@ -573,25 +482,6 @@ private:  // 以下为内部实现细节，不对外暴露
         CheckVkResult(err);  // 检查创建结果
         vkGetDeviceQueue(device_, queue_family_, 0, &queue_);  // 取出该队列族第 0 个队列的句柄
 
-        // 创建时间线信号量；失败时回退到围栏等待路径。
-        timeline_supported_ = false;
-        if (timeline_supported) {
-            VkSemaphoreTypeCreateInfo type_info = {};
-            type_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO;
-            type_info.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
-            type_info.initialValue = 0;
-            VkSemaphoreCreateInfo semaphore_info = {};
-            semaphore_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-            semaphore_info.pNext = &type_info;
-            if (vkCreateSemaphore(device_, &semaphore_info, allocator_, &video_timeline_) == VK_SUCCESS) {
-                timeline_supported_ = true;
-                video_timeline_value_ = 0;
-            } else {
-                video_timeline_ = VK_NULL_HANDLE;
-            }
-        }
-        SPDLOG_INFO("Vulkan 时间线信号量 {}", timeline_supported_ ? "已启用" : "不可用，回退围栏等待");
-
         // 创建 ImGui 所需的描述符池（采样图像 + 采样器），允许按需释放描述符集。
         VkDescriptorPoolSize pool_sizes[] = {
                 {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, IMGUI_IMPL_VULKAN_MINIMUM_SAMPLED_IMAGE_POOL_SIZE},  // 池中预留的“采样图像”描述符数量
@@ -630,6 +520,12 @@ private:  // 以下为内部实现细节，不对外暴露
         sampler_info.maxAnisotropy = 1.0f;  // 关闭各向异性过滤
         err = vkCreateSampler(device_, &sampler_info, allocator_, &video_texture_sampler_);  // 创建视频纹理采样器
         CheckVkResult(err);  // 检查创建结果
+
+        // 纹理管理独立成模块：图像/视图/显存/上传环/描述符都放在 VulkanTextureManager 内。
+        textures_ = std::make_unique<RoboGo::platform::detail::VulkanTextureManager>(
+                physical_device_, device_, queue_, texture_upload_command_pool_,
+                video_texture_sampler_, allocator_);
+        textures_->Initialize(timeline_supported);
     }
 
     /**
@@ -697,10 +593,6 @@ private:  // 以下为内部实现细节，不对外暴露
      * @note 思路：按创建逆序销毁，调试报告回调经由实例函数指针销毁。
      */
     void CleanupVulkan() {
-        if (video_timeline_ != VK_NULL_HANDLE) {
-            vkDestroySemaphore(device_, video_timeline_, allocator_);  // 销毁时间线信号量
-            video_timeline_ = VK_NULL_HANDLE;
-        }
         vkDestroyDescriptorPool(device_, descriptor_pool_, allocator_);  // 销毁描述符池
         vkDestroySampler(device_, video_texture_sampler_, allocator_);  // 销毁采样器
         vkDestroyCommandPool(device_, texture_upload_command_pool_, allocator_);  // 销毁上传命令池
@@ -773,28 +665,30 @@ private:  // 以下为内部实现细节，不对外暴露
         vkCmdEndRenderPass(frame->CommandBuffer);  // 退出渲染通道
 
         // 提交命令：等待“图像获取”信号；时间线可用时，同时等待本帧视频纹理上传完成。
-        VkSemaphore wait_semaphores[2] = {image_acquired_semaphore, video_timeline_};
+        const bool timeline_enabled = textures_ && textures_->timeline_supported();
+        const VkSemaphore timeline_semaphore =
+                timeline_enabled ? textures_->timeline_semaphore() : VK_NULL_HANDLE;
+        VkSemaphore wait_semaphores[2] = {image_acquired_semaphore, timeline_semaphore};
         VkPipelineStageFlags wait_stages[2] = {
                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                 VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT};
         uint64_t wait_values[2] = {0, 0};
         uint32_t wait_count = 1;
-        if (timeline_supported_ && udp_video_textures_.width > 0) {
-            const uint64_t upload_value =
-                    udp_video_textures_.textures[udp_video_textures_.current_index].upload_value;
+        if (timeline_enabled) {
+            const uint64_t upload_value = textures_->CurrentVideoUploadValue();
             if (upload_value > 0) {
                 wait_values[1] = upload_value;  // 片元着色器采样前等待上传拷贝完成
                 wait_count = 2;
             }
         }
 
-        const uint64_t render_value = timeline_supported_ ? AllocateTimelineValue() : 0;
-        VkSemaphore signal_semaphores[2] = {render_complete_semaphore, video_timeline_};
+        const uint64_t render_value = timeline_enabled ? textures_->AllocateTimelineValue() : 0;
+        VkSemaphore signal_semaphores[2] = {render_complete_semaphore, timeline_semaphore};
         uint64_t signal_values[2] = {0, render_value};
 
         VkTimelineSemaphoreSubmitInfo timeline_submit = {};
         timeline_submit.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
-        if (timeline_supported_) {
+        if (timeline_enabled) {
             timeline_submit.waitSemaphoreValueCount = wait_count;
             timeline_submit.pWaitSemaphoreValues = wait_values;
             timeline_submit.signalSemaphoreValueCount = 2;
@@ -808,7 +702,7 @@ private:  // 以下为内部实现细节，不对外暴露
         submit_info.pWaitDstStageMask = wait_stages;  // 各信号量对应的等待阶段
         submit_info.commandBufferCount = 1;  // 提交 1 个命令缓冲
         submit_info.pCommandBuffers = &frame->CommandBuffer;  // 指向本帧命令缓冲
-        if (timeline_supported_) {
+        if (timeline_enabled) {
             submit_info.signalSemaphoreCount = 2;  // 渲染完成 + 渲染时间线
             submit_info.pSignalSemaphores = signal_semaphores;  // 信号量数组
             submit_info.pNext = &timeline_submit;  // 附带时间线等待/信号值
@@ -821,10 +715,9 @@ private:  // 以下为内部实现细节，不对外暴露
         CheckVkResult(err);  // 检查录制结果
         err = vkQueueSubmit(queue_, 1, &submit_info, frame->Fence);  // 提交到队列，GPU 完成时给本帧围栏发信号
         CheckVkResult(err);  // 检查提交结果
-        if (timeline_supported_ && udp_video_textures_.width > 0) {
+        if (timeline_enabled) {
             // 记录本帧渲染值：上传路径复写该槽位前会等待它，保证不再采样旧图像。
-            udp_video_textures_.textures[udp_video_textures_.current_index].last_render_value =
-                    render_value;
+            textures_->RecordVideoRenderValue(render_value);
         }
     }
 
@@ -858,582 +751,8 @@ private:  // 以下为内部实现细节，不对外暴露
         main_window_data_.SemaphoreIndex = (main_window_data_.SemaphoreIndex + 1) % main_window_data_.SemaphoreCount;  // 轮转信号量索引（双缓冲）
     }
 
-    /**
-     * @brief 从内存 RGBA 像素创建 Vulkan 图像并上传（经暂存缓冲 + 命令缓冲拷贝，含布局屏障转换）。
-     * @param data 源像素（RGBA8）；width/height —— 尺寸；texture —— 输出纹理（引用，成功时填充图像/视图/显存）。
-     * @note 思路：建设备本地图像并分配显存，建图像视图；再用可映射的暂存缓冲写入像素，提交拷贝与屏障命令后等待完成。
-     * @return true 创建并上传成功，false 任一步（图像/显存/视图/缓冲/映射）失败。
-     */
-    [[nodiscard]] bool CreateVulkanImage(const uint8_t *data, const int width, const int height, LinuxVideoTexture &texture) {
-        VkResult err;  // Vulkan 调用返回码
-
-        VkImageCreateInfo image_info = {};  // 图像创建信息（清零）
-        image_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;  // 填写结构体类型
-        image_info.imageType = VK_IMAGE_TYPE_2D;  // 2D 纹理
-        image_info.extent.width = static_cast<uint32_t>(width);  // 图像宽度
-        image_info.extent.height = static_cast<uint32_t>(height);  // 图像高度
-        image_info.extent.depth = 1;  // 深度为 1（2D 图像）
-        image_info.mipLevels = 1;  // 只有一级 Mip
-        image_info.arrayLayers = 1;  // 只有一层数组
-        image_info.format = VK_FORMAT_R8G8B8A8_UNORM;  // RGBA8 无符号归一化格式，与上传的像素数据一致
-        image_info.tiling = VK_IMAGE_TILING_OPTIMAL;  // 最优瓦片布局，采样效率最高
-        image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;  // 初始布局未定义，原有内容不需要保留
-        image_info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;  // 用途：可被采样 + 可作为传输目标写入
-        image_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;  // 独占队列族，不需要跨队列共享
-        image_info.samples = VK_SAMPLE_COUNT_1_BIT;  // 不做多重采样
-
-        // 创建设备本地图像（最优瓦片布局，初态未定义，作为采样与传输目标）。
-        err = vkCreateImage(device_, &image_info, allocator_, &texture.image);
-        if (err != VK_SUCCESS) {  // 创建失败则返回
-            return false;  // 上报失败
-        }
-
-        // 查询图像内存需求，为其在设备本地内存中分配并绑定显存。
-        VkMemoryRequirements image_memory_requirements;
-        vkGetImageMemoryRequirements(device_, texture.image, &image_memory_requirements);  // 查询图像的内存大小与允许的内存类型掩码
-
-        VkMemoryAllocateInfo image_alloc_info = {};  // 显存分配信息（清零）
-        image_alloc_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;  // 填写结构体类型
-        image_alloc_info.allocationSize = image_memory_requirements.size;  // 分配大小取图像的内存需求
-        image_alloc_info.memoryTypeIndex = FindMemoryType(image_memory_requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);  // 选择设备本地（显存）内存类型
-
-        err = vkAllocateMemory(device_, &image_alloc_info, allocator_, &texture.memory);  // 分配显存
-        if (err != VK_SUCCESS) {  // 分配失败则回收已创建的图像
-            vkDestroyImage(device_, texture.image, allocator_);  // 销毁刚创建的图像
-            texture.image = VK_NULL_HANDLE;  // 复位句柄
-            return false;  // 上报失败
-        }
-
-        vkBindImageMemory(device_, texture.image, texture.memory, 0);  // 把显存绑定到图像
-
-        // 为图像创建 2D 图像视图（仅颜色面、单层 Mip），供采样使用。
-        VkImageViewCreateInfo view_info = {};
-        view_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;  // 填写结构体类型
-        view_info.image = texture.image;  // 指明为哪张图像创建视图
-        view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;  // 视图类型为 2D
-        view_info.format = VK_FORMAT_R8G8B8A8_UNORM;  // 视图格式与图像格式一致
-        view_info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;  // 只访问颜色面
-        view_info.subresourceRange.levelCount = 1;  // 覆盖 1 级 Mip
-        view_info.subresourceRange.layerCount = 1;  // 覆盖 1 层数组
-        err = vkCreateImageView(device_, &view_info, allocator_, &texture.view);  // 创建图像视图
-        if (err != VK_SUCCESS) {  // 创建失败则回收图像与显存
-            vkDestroyImage(device_, texture.image, allocator_);  // 销毁图像
-            vkFreeMemory(device_, texture.memory, allocator_);  // 释放显存
-            texture.image = VK_NULL_HANDLE;  // 复位图像句柄
-            texture.memory = VK_NULL_HANDLE;  // 复位显存句柄
-            return false;  // 上报失败
-        }
-
-        // 创建可映射的暂存缓冲（主机可见），用于把像素从 CPU 侧送入 GPU。
-        VkBufferCreateInfo staging_buffer_info = {};
-        staging_buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;  // 填写结构体类型
-        staging_buffer_info.size = static_cast<VkDeviceSize>(width) * static_cast<VkDeviceSize>(height) * 4u;  // 缓冲大小 = 宽 × 高 × 4（RGBA 每像素 4 字节）
-        staging_buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;  // 作为拷贝源使用
-        staging_buffer_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;  // 独占队列族
-
-        VkBuffer staging_buffer = VK_NULL_HANDLE;  // 暂存缓冲句柄
-        err = vkCreateBuffer(device_, &staging_buffer_info, allocator_, &staging_buffer);  // 创建暂存缓冲
-        if (err != VK_SUCCESS) {  // 创建失败则回收纹理相关资源
-            DestroyVulkanTexture(texture);  // 销毁已创建的图像、视图与显存
-            return false;  // 上报失败
-        }
-
-        VkMemoryRequirements staging_memory_requirements;  // 暂存缓冲的内存需求
-        vkGetBufferMemoryRequirements(device_, staging_buffer, &staging_memory_requirements);  // 查询缓冲的内存大小与允许的内存类型
-
-        VkMemoryAllocateInfo staging_alloc_info = {};  // 显存分配信息（清零）
-        staging_alloc_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;  // 填写结构体类型
-        staging_alloc_info.allocationSize = staging_memory_requirements.size;  // 分配大小取缓冲的内存需求
-        staging_alloc_info.memoryTypeIndex = FindMemoryType(staging_memory_requirements.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);  // 选择主机可见内存，CPU 才能映射写入
-
-        VkDeviceMemory staging_memory = VK_NULL_HANDLE;  // 暂存缓冲的显存句柄
-        err = vkAllocateMemory(device_, &staging_alloc_info, allocator_, &staging_memory);  // 分配主机可见显存
-        if (err != VK_SUCCESS) {  // 分配失败则回收已创建资源
-            vkDestroyBuffer(device_, staging_buffer, allocator_);  // 销毁暂存缓冲
-            DestroyVulkanTexture(texture);  // 销毁纹理相关资源
-            return false;  // 上报失败
-        }
-
-        vkBindBufferMemory(device_, staging_buffer, staging_memory, 0);  // 把显存绑定到暂存缓冲
-
-        void *mapped_data = nullptr;  // 映射后 CPU 侧可写指针
-        err = vkMapMemory(device_, staging_memory, 0, staging_buffer_info.size, 0, &mapped_data);  // 映射显存到 CPU 地址空间
-        if (err != VK_SUCCESS) {  // 映射失败则回收全部临时资源
-            vkFreeMemory(device_, staging_memory, allocator_);  // 释放显存
-            vkDestroyBuffer(device_, staging_buffer, allocator_);  // 销毁缓冲
-            DestroyVulkanTexture(texture);  // 销毁纹理相关资源
-            return false;  // 上报失败
-        }
-        memcpy(mapped_data, data, static_cast<size_t>(width) * static_cast<size_t>(height) * 4u);  // 把 RGBA 像素拷入暂存缓冲
-        vkUnmapMemory(device_, staging_memory);  // 取消映射（数据已落入显存）
-
-        VkCommandBufferAllocateInfo command_buffer_alloc_info = {};  // 命令缓冲分配信息（清零）
-        command_buffer_alloc_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;  // 填写结构体类型
-        command_buffer_alloc_info.commandPool = texture_upload_command_pool_;  // 从上传专用的命令池分配
-        command_buffer_alloc_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;  // 主命令缓冲（可直接提交给队列）
-        command_buffer_alloc_info.commandBufferCount = 1;  // 只分配 1 个
-
-        VkCommandBuffer command_buffer = VK_NULL_HANDLE;  // 命令缓冲句柄
-        err = vkAllocateCommandBuffers(device_, &command_buffer_alloc_info, &command_buffer);  // 分配命令缓冲
-        if (err != VK_SUCCESS) {  // 分配失败则回收临时资源
-            vkFreeMemory(device_, staging_memory, allocator_);  // 释放暂存显存
-            vkDestroyBuffer(device_, staging_buffer, allocator_);  // 销毁暂存缓冲
-            DestroyVulkanTexture(texture);  // 销毁纹理相关资源
-            return false;  // 上报失败
-        }
-
-        VkCommandBufferBeginInfo begin_info = {};  // 命令缓冲开始信息（清零）
-        begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;  // 填写结构体类型
-        begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;  // 一次性提交
-        vkBeginCommandBuffer(command_buffer, &begin_info);  // 开始录制命令
-
-        VkImageMemoryBarrier barrier = {};  // 图像内存屏障（清零）
-        barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;  // 填写结构体类型
-        barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;  // 旧布局未定义，旧内容不需要保留
-        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;  // 新布局：作为拷贝目标
-        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;  // 不涉及队列族之间的所有权转移
-        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;  // 不涉及队列族之间的所有权转移
-        barrier.image = texture.image;  // 屏障作用的目标图像
-        barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;  // 只涉及颜色面
-        barrier.subresourceRange.levelCount = 1;  // 覆盖 1 级 Mip
-        barrier.subresourceRange.layerCount = 1;  // 覆盖 1 层数组
-        barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;  // 之后该图像将被传输写入
-        vkCmdPipelineBarrier(command_buffer,  // 提交屏障，把图像转为传输目标布局
-                             VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,  // 源阶段：管线最前端
-                             VK_PIPELINE_STAGE_TRANSFER_BIT,  // 目的阶段：传输阶段
-                             0,  // 不使用依赖标志
-                             0, nullptr,  // 无全局内存屏障
-                             0, nullptr,  // 无缓冲内存屏障
-                             1, &barrier);  // 1 个图像内存屏障
-
-        VkBufferImageCopy region = {};  // 拷贝区域描述（清零）
-        region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;  // 目标为颜色面
-        region.imageSubresource.layerCount = 1;  // 拷贝 1 层
-        region.imageExtent = {static_cast<uint32_t>(width), static_cast<uint32_t>(height), 1};  // 拷贝范围等于整张图像
-        vkCmdCopyBufferToImage(command_buffer,  // 把缓冲中的数据拷贝到图像
-                               staging_buffer,  // 拷贝源：暂存缓冲
-                               texture.image,  // 拷贝目标：图像
-                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,  // 目标图像当前必须处于传输目标布局
-                               1,  // 1 个拷贝区域
-                               &region);  // 指向区域描述
-
-        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;  // 旧布局：传输目标
-        barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;  // 新布局：着色器只读采样
-        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;  // 之前是传输写入操作
-        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;  // 之后是着色器读取操作
-        vkCmdPipelineBarrier(command_buffer,  // 提交屏障，把图像转为可采样布局
-                             VK_PIPELINE_STAGE_TRANSFER_BIT,  // 源阶段：传输
-                             VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,  // 目的阶段：片元着色器
-                             0,  // 不使用依赖标志
-                             0, nullptr,  // 无全局内存屏障
-                             0, nullptr,  // 无缓冲内存屏障
-                             1, &barrier);  // 1 个图像内存屏障
-
-        vkEndCommandBuffer(command_buffer);
-
-        VkSubmitInfo submit_info = {};  // 提交信息（清零）
-        submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;  // 填写结构体类型
-        submit_info.commandBufferCount = 1;  // 提交 1 个命令缓冲
-        submit_info.pCommandBuffers = &command_buffer;  // 指向该命令缓冲
-
-        VkFence fence = VK_NULL_HANDLE;  // 临时围栏句柄
-        VkFenceCreateInfo fence_info = {};  // 围栏创建信息（清零）
-        fence_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;  // 填写结构体类型
-        vkCreateFence(device_, &fence_info, allocator_, &fence);  // 创建围栏，用于等待上传完成
-
-        vkQueueSubmit(queue_, 1, &submit_info, fence);  // 提交命令并绑定围栏
-        vkWaitForFences(device_, 1, &fence, VK_TRUE, UINT64_MAX);  // 阻塞等待上传完成
-        vkDestroyFence(device_, fence, allocator_);  // 销毁临时围栏
-
-        vkFreeCommandBuffers(device_, texture_upload_command_pool_, 1, &command_buffer);  // 把命令缓冲归还命令池
-        vkFreeMemory(device_, staging_memory, allocator_);  // 释放暂存显存
-        vkDestroyBuffer(device_, staging_buffer, allocator_);  // 销毁暂存缓冲
-
-        texture.width = width;  // 记录纹理宽度
-        texture.height = height;  // 记录纹理高度
-        return true;  // 创建并上传成功
-    }
-
-    /**
-     * @brief 销毁一张 Vulkan 纹理占用的全部资源（描述符集、视图、图像、显存），并复位结构体字段。
-     * @param texture 目标纹理（引用，所有句柄会被复位为空句柄）。
-     * @note 思路：逐项判空后调用对应的 vkDestroy / vkFree 系列函数，最后把句柄置回 VK_NULL_HANDLE、宽高归零、ready 置 false，保证 texture 回到「未创建」状态可安全复用。
-     */
-    void DestroyVulkanTexture(LinuxVideoTexture &texture) {
-        // 时间线模式下先等最近一次上传/渲染完成，避免销毁仍在使用的图像与 staging。
-        if (timeline_supported_) {
-            (void)WaitTimelineValue(std::max(texture.upload_value, texture.last_render_value));
-        }
-        // 有在途上传时先等待完成，避免释放仍在被 GPU 使用的 staging/命令缓冲。
-        if (texture.upload_pending && texture.upload_fence != VK_NULL_HANDLE) {
-            vkWaitForFences(device_, 1, &texture.upload_fence, VK_TRUE, UINT64_MAX);
-            texture.upload_pending = false;
-        }
-        if (texture.upload_fence != VK_NULL_HANDLE) {  // 上传围栏存在则销毁
-            vkDestroyFence(device_, texture.upload_fence, allocator_);
-            texture.upload_fence = VK_NULL_HANDLE;
-        }
-        if (texture.upload_command != VK_NULL_HANDLE && texture_upload_command_pool_ != VK_NULL_HANDLE) {
-            vkFreeCommandBuffers(device_, texture_upload_command_pool_, 1, &texture.upload_command);
-            texture.upload_command = VK_NULL_HANDLE;
-        }
-        if (texture.staging_mapped != nullptr && texture.staging_memory != VK_NULL_HANDLE) {  // 解除常驻映射
-            vkUnmapMemory(device_, texture.staging_memory);
-            texture.staging_mapped = nullptr;
-        }
-        if (texture.staging_buffer != VK_NULL_HANDLE) {  // 销毁常驻暂存缓冲
-            vkDestroyBuffer(device_, texture.staging_buffer, allocator_);
-            texture.staging_buffer = VK_NULL_HANDLE;
-        }
-        if (texture.staging_memory != VK_NULL_HANDLE) {  // 释放常驻暂存显存
-            vkFreeMemory(device_, texture.staging_memory, allocator_);
-            texture.staging_memory = VK_NULL_HANDLE;
-        }
-        if (texture.descriptor_set != VK_NULL_HANDLE) {  // 有描述符集则先从 ImGui 注销
-            ImGui_ImplVulkan_RemoveTexture(texture.descriptor_set);  // 把描述符集归还给 ImGui 的描述符池
-        }
-        if (texture.view != VK_NULL_HANDLE) {  // 图像视图存在则销毁
-            vkDestroyImageView(device_, texture.view, allocator_);  // 销毁图像视图
-        }
-        if (texture.image != VK_NULL_HANDLE) {  // 图像存在则销毁
-            vkDestroyImage(device_, texture.image, allocator_);  // 销毁图像
-        }
-        if (texture.memory != VK_NULL_HANDLE) {  // 显存存在则释放
-            vkFreeMemory(device_, texture.memory, allocator_);  // 释放显存
-        }  // 结束显存释放
-
-        texture.image = VK_NULL_HANDLE;  // 复位图像句柄
-        texture.view = VK_NULL_HANDLE;  // 复位视图句柄
-        texture.memory = VK_NULL_HANDLE;  // 复位显存句柄
-        texture.descriptor_set = VK_NULL_HANDLE;  // 复位描述符集句柄
-        texture.staging_buffer = VK_NULL_HANDLE;  // 复位暂存缓冲句柄
-        texture.staging_memory = VK_NULL_HANDLE;  // 复位暂存显存句柄
-        texture.staging_mapped = nullptr;  // 复位映射指针
-        texture.staging_needs_flush = false;  // 复位 flush 标记
-        texture.upload_command = VK_NULL_HANDLE;  // 复位命令缓冲句柄
-        texture.upload_fence = VK_NULL_HANDLE;  // 复位围栏句柄
-        texture.upload_pending = false;  // 清除在途标记
-        texture.upload_value = 0;  // 复位时间线上传值
-        texture.last_render_value = 0;  // 复位时间线渲染值
-        texture.width = 0;  // 宽度归零
-        texture.height = 0;  // 高度归零
-        texture.ready = false;  // 标记为不可用
-    }
-
-    /**
-     * @brief 为已创建好的 Vulkan 图像视图登记 ImGui 描述符集，使其可作为纹理被 ImGui 绘制。
-     * @param texture 已创建图像视图的纹理（引用，其 descriptor_set 会被写入）。
-     * @note 思路：调用 ImGui_ImplVulkan_AddTexture，指定图像布局为 SHADER_READ_ONLY_OPTIMAL（只读采样），返回的 VkDescriptorSet
-     *        即 ImGui 绘制时使用的纹理句柄。
-     */
-    void CreateVideoDescriptorSet(LinuxVideoTexture &texture) {
-        texture.descriptor_set = ImGui_ImplVulkan_AddTexture(  // 向 ImGui 登记纹理，返回可用的描述符集
-                texture.view,  // 被采样的图像视图
-                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);  // 采样时图像必须处于只读布局
-    }
-
-    /**
-     * @brief 为动态纹理创建常驻上传资源：主机可见 staging buffer、命令缓冲与围栏。
-     * @note 思路：staging 内存在创建时映射一次并常驻；命令缓冲与围栏复用，每帧只 reset + 重录。
-     *       优先选择 HOST_VISIBLE | HOST_COHERENT，找不到时退回 HOST_VISIBLE 并在提交前 flush。
-     * @return true 创建成功；false 任一步失败（调用方负责销毁整个纹理槽）。
-     */
-    [[nodiscard]] bool CreatePersistentUploadResources(LinuxVideoTexture &texture,
-                                                       const int width, const int height) {
-        const VkDeviceSize buffer_size = static_cast<VkDeviceSize>(width) *
-                                         static_cast<VkDeviceSize>(height) * 4u;
-        VkBufferCreateInfo buffer_info = {};
-        buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-        buffer_info.size = buffer_size;
-        buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-        buffer_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        VkResult err = vkCreateBuffer(device_, &buffer_info, allocator_, &texture.staging_buffer);
-        if (err != VK_SUCCESS) {
-            return false;
-        }
-
-        VkMemoryRequirements requirements;
-        vkGetBufferMemoryRequirements(device_, texture.staging_buffer, &requirements);
-        uint32_t memory_type = FindMemoryType(requirements.memoryTypeBits,
-                                              VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                                              VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-        texture.staging_needs_flush = false;
-        if (memory_type == static_cast<uint32_t>(-1)) {  // 没有 coherent 类型时退回普通 host visible
-            memory_type = FindMemoryType(requirements.memoryTypeBits,
-                                         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
-            texture.staging_needs_flush = true;
-        }
-        if (memory_type == static_cast<uint32_t>(-1)) {
-            DestroyVulkanTexture(texture);
-            return false;
-        }
-
-        VkMemoryAllocateInfo alloc_info = {};
-        alloc_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-        alloc_info.allocationSize = requirements.size;
-        alloc_info.memoryTypeIndex = memory_type;
-        err = vkAllocateMemory(device_, &alloc_info, allocator_, &texture.staging_memory);
-        if (err != VK_SUCCESS) {
-            DestroyVulkanTexture(texture);
-            return false;
-        }
-        vkBindBufferMemory(device_, texture.staging_buffer, texture.staging_memory, 0);
-
-        err = vkMapMemory(device_, texture.staging_memory, 0, buffer_size, 0, &texture.staging_mapped);
-        if (err != VK_SUCCESS) {
-            DestroyVulkanTexture(texture);
-            return false;
-        }
-
-        VkCommandBufferAllocateInfo command_info = {};
-        command_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-        command_info.commandPool = texture_upload_command_pool_;
-        command_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        command_info.commandBufferCount = 1;
-        err = vkAllocateCommandBuffers(device_, &command_info, &texture.upload_command);
-        if (err != VK_SUCCESS) {
-            DestroyVulkanTexture(texture);
-            return false;
-        }
-
-        VkFenceCreateInfo fence_info = {};
-        fence_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-        err = vkCreateFence(device_, &fence_info, allocator_, &texture.upload_fence);
-        if (err != VK_SUCCESS) {
-            DestroyVulkanTexture(texture);
-            return false;
-        }
-        return true;
-    }
-
-    /**
-     * @brief 创建动态视频纹理环：按当前分辨率一次性创建全部常驻纹理与上传资源。
-     * @note 每个槽位先用首帧填充，保证任意槽位被采样时都有合法内容。
-     * @return true 创建成功；false 失败并清空整组纹理。
-     */
-    [[nodiscard]] bool CreateDynamicTextureRing(LinuxDynamicTextureSet &texture_set,
-                                                const RoboGo::app::VideoFrame &frame) {
-        for (std::size_t index = 0; index < LinuxDynamicTextureSet::kRingSize; ++index) {
-            LinuxVideoTexture &texture = texture_set.textures[index];
-            if (!CreateVulkanImage(frame.buffer.data(), frame.width, frame.height, texture)) {
-                DestroyDynamicTextureSet(texture_set);
-                return false;
-            }
-            CreateVideoDescriptorSet(texture);
-            if (!CreatePersistentUploadResources(texture, frame.width, frame.height)) {
-                DestroyDynamicTextureSet(texture_set);
-                return false;
-            }
-            texture.ready = true;
-        }
-        texture_set.width = frame.width;
-        texture_set.height = frame.height;
-        texture_set.current_index = 0;
-        texture_set.next_index = 1;
-        SPDLOG_INFO("UDP 视频纹理环已创建 width={} height={} slots={}",
-                    frame.width, frame.height, LinuxDynamicTextureSet::kRingSize);
-        return true;
-    }
-
-    /**
-     * @brief 向动态纹理环的下一槽位写入新视频帧，并轮换 current/next 索引（Vulkan 版）。
-     * @param texture_set 目标纹理环（引用，会被修改）；frame —— 新视频帧数据。
-     * @note 思路：分辨率不变时只做 memcpy + 重录常驻命令缓冲 + 提交，不再创建/销毁 Vulkan 对象；
-     *       分辨率变化时才销毁并重建整组纹理。支持时间线信号量时由渲染提交等待上传完成，
-     *       否则回退到提交后等待围栏。
-     * @return true 上传与轮换成功，false 尺寸非法/创建上传资源失败。
-     */
-    [[nodiscard]] bool UploadDynamicTexture(LinuxDynamicTextureSet &texture_set,
-                                            const RoboGo::app::VideoFrame &frame) {
-        if (frame.width <= 0 || frame.height <= 0) {
-            return false;
-        }
-        const std::size_t expected_bytes = static_cast<std::size_t>(frame.width) *
-                                           static_cast<std::size_t>(frame.height) * 4u;
-        if (frame.buffer.size() < expected_bytes) {
-            return false;
-        }
-
-        // 分辨率变化：整组重建（只在切换分辨率时发生，不在每帧热路径上）。
-        if (texture_set.width != frame.width || texture_set.height != frame.height) {
-            DestroyDynamicTextureSet(texture_set);
-            return CreateDynamicTextureRing(texture_set, frame);
-        }
-
-        LinuxVideoTexture &texture = texture_set.textures[texture_set.next_index];
-        if (timeline_supported_) {
-            // CPU 只需等待该槽上一次上传拷贝完成，才能覆写 staging；
-            // 上一次渲染是否结束交给下面的上传提交在 GPU 侧等待，避免阻塞主线程。
-            if (!WaitTimelineValue(texture.upload_value)) {
-                return false;
-            }
-        } else if (texture.upload_pending) {  // 回退路径：等待上一次上传围栏
-            vkWaitForFences(device_, 1, &texture.upload_fence, VK_TRUE, UINT64_MAX);
-            texture.upload_pending = false;
-        }
-
-        std::memcpy(texture.staging_mapped, frame.buffer.data(), expected_bytes);
-        if (texture.staging_needs_flush) {
-            VkMappedMemoryRange range = {};
-            range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
-            range.memory = texture.staging_memory;
-            range.offset = 0;
-            range.size = VK_WHOLE_SIZE;
-            vkFlushMappedMemoryRanges(device_, 1, &range);
-        }
-
-        if (!timeline_supported_) {
-            vkResetFences(device_, 1, &texture.upload_fence);
-        }
-        vkResetCommandBuffer(texture.upload_command, 0);
-
-        VkCommandBufferBeginInfo begin_info = {};
-        begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-        begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        vkBeginCommandBuffer(texture.upload_command, &begin_info);
-
-        // 上一次采样该纹理的渲染可能仍在 GPU 上执行：用 ALL_COMMANDS + MEMORY_READ 与其读操作建立依赖。
-        VkImageMemoryBarrier barrier = {};
-        barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-        barrier.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        barrier.image = texture.image;
-        barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        barrier.subresourceRange.levelCount = 1;
-        barrier.subresourceRange.layerCount = 1;
-        barrier.srcAccessMask = VK_ACCESS_MEMORY_READ_BIT;
-        barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        vkCmdPipelineBarrier(texture.upload_command,
-                             VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                             VK_PIPELINE_STAGE_TRANSFER_BIT,
-                             0, 0, nullptr, 0, nullptr, 1, &barrier);
-
-        VkBufferImageCopy region = {};
-        region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        region.imageSubresource.layerCount = 1;
-        region.imageExtent = {static_cast<uint32_t>(frame.width),
-                              static_cast<uint32_t>(frame.height), 1};
-        vkCmdCopyBufferToImage(texture.upload_command, texture.staging_buffer, texture.image,
-                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
-
-        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-        barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-        vkCmdPipelineBarrier(texture.upload_command,
-                             VK_PIPELINE_STAGE_TRANSFER_BIT,
-                             VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                             0, 0, nullptr, 0, nullptr, 1, &barrier);
-
-        vkEndCommandBuffer(texture.upload_command);
-
-        VkSubmitInfo submit_info = {};
-        submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-        submit_info.commandBufferCount = 1;
-        submit_info.pCommandBuffers = &texture.upload_command;
-
-        const uint64_t signal_value = timeline_supported_ ? AllocateTimelineValue() : 0;
-        VkTimelineSemaphoreSubmitInfo timeline_submit = {};
-        VkSemaphore upload_wait_semaphore = video_timeline_;
-        uint64_t upload_wait_value = texture.last_render_value;
-        VkPipelineStageFlags upload_wait_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
-        const bool upload_waits_render = timeline_supported_ && texture.last_render_value > 0;
-        if (timeline_supported_) {
-            timeline_submit.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
-            timeline_submit.signalSemaphoreValueCount = 1;
-            timeline_submit.pSignalSemaphoreValues = &signal_value;
-            submit_info.signalSemaphoreCount = 1;
-            submit_info.pSignalSemaphores = &video_timeline_;
-            submit_info.pNext = &timeline_submit;
-            if (upload_waits_render) {
-                // 上一次采样该槽位的渲染可能仍在 GPU 上执行：让拷贝在 TRANSFER 阶段等它结束，
-                // 而不是在 CPU 上阻塞主线程。
-                timeline_submit.waitSemaphoreValueCount = 1;
-                timeline_submit.pWaitSemaphoreValues = &upload_wait_value;
-                submit_info.waitSemaphoreCount = 1;
-                submit_info.pWaitSemaphores = &upload_wait_semaphore;
-                submit_info.pWaitDstStageMask = &upload_wait_stage;
-            }
-        }
-        VkResult err = vkQueueSubmit(queue_, 1, &submit_info,
-                                     timeline_supported_ ? VK_NULL_HANDLE : texture.upload_fence);
-        if (err != VK_SUCCESS) {
-            return false;
-        }
-        if (timeline_supported_) {
-            // 不阻塞主线程：渲染提交会在采样前等待这个时间线值。
-            texture.upload_value = signal_value;
-            texture.upload_pending = false;
-        } else {
-            texture.upload_pending = true;
-            // 回退路径：本帧马上要渲染这张纹理，必须等拷贝完成。
-            vkWaitForFences(device_, 1, &texture.upload_fence, VK_TRUE, UINT64_MAX);
-            texture.upload_pending = false;
-        }
-
-        texture.ready = true;
-        texture_set.current_index = texture_set.next_index;
-        texture_set.next_index = (texture_set.next_index + 1) % LinuxDynamicTextureSet::kRingSize;
-        return true;
-    }
-
-    /**
-     * @brief 向静态纹理（小地图）上传一次像素数据（Vulkan 版）。
-     * @param texture 目标纹理（引用，会被更新）；data —— 源像素；width/height —— 尺寸。
-     * @note 思路：先销毁旧图像与视图，创建新 Vulkan 图像并上传，再登记 ImGui 描述符集。
-     * @return true 上传成功，false 创建/上传失败。
-     */
-    [[nodiscard]] bool UploadStaticTexture(LinuxVideoTexture &texture,
-                                           const uint8_t *data,  // 源像素数据
-                                           const int width,  // 纹理宽度
-                                           const int height) {  // 纹理高度
-        if (texture.image != VK_NULL_HANDLE) {  // 旧图像存在则先销毁
-            DestroyVulkanTexture(texture);  // 销毁旧图像
-        }
-        if (!CreateVulkanImage(data, width, height, texture)) {  // 创建并上传新的 Vulkan 图像
-            return false;  // 创建/上传失败
-        }
-        CreateVideoDescriptorSet(texture);  // 登记 ImGui 描述符集
-        return true;  // 静态纹理上传成功
-    }
-
-    /**
-     * @brief 销毁纹理环中的全部纹理，用于后端析构或分辨率变化时释放显存。
-     * @param texture_set 目标纹理环（引用，其全部槽位与尺寸状态都会被复位）。
-     * @note 思路：遍历 textures 数组逐个调用 DestroyVulkanTexture，并把环尺寸/索引复位。
-     */
-    void DestroyDynamicTextureSet(LinuxDynamicTextureSet &texture_set) {
-        for (auto &texture: texture_set.textures) {  // 遍历集合中的全部纹理
-            DestroyVulkanTexture(texture);  // 销毁集合中的每张纹理
-        }
-        texture_set.width = 0;  // 复位环宽度
-        texture_set.height = 0;  // 复位环高度
-        texture_set.current_index = 0;  // 复位当前显示槽
-        texture_set.next_index = 1;  // 复位下一写入槽
-    }
-
-    /**
-     * @brief 由视频纹理构建供 ImGui 使用的 TextureView（描述符集句柄 + 像素尺寸）。
-     * @param texture 源视频纹理（含描述符集与宽高）。
-     * @note 思路：把 ImGui 描述符集（VkDescriptorSet）转为 ImTextureID 填入纹理引用，并携带宽高。
-     * @return TextureView；若描述符集为空则返回仅含尺寸 0 的视图。
-     */
-    [[nodiscard]] static RoboGo::app::TextureView BuildTextureView(const LinuxVideoTexture &texture) {
-        RoboGo::app::TextureView texture_view;  // 构造供 ImGui 使用的纹理视图
-        if (texture.descriptor_set != VK_NULL_HANDLE) {  // 描述符集有效时才提供可用的纹理引用
-            texture_view.texture_ref = ImTextureRef(reinterpret_cast<ImTextureID>(texture.descriptor_set));  // 描述符集转为 ImTextureID
-        }
-        texture_view.size = ImVec2(static_cast<float>(texture.width), static_cast<float>(texture.height));  // 携带像素尺寸
-        return texture_view;  // 返回纹理视图
-    }
-
     VkAllocationCallbacks *allocator_ = nullptr;  // Vulkan 内存分配回调，为空表示使用驱动默认分配器
     uint32_t instance_api_version_ = VK_API_VERSION_1_0;  // 实例实际使用的 API 版本
-    bool timeline_supported_ = false;  // 是否启用时间线信号量
-    VkSemaphore video_timeline_ = VK_NULL_HANDLE;  // 视频上传/渲染共用的时间线信号量
-    uint64_t video_timeline_value_ = 0;  // 已分配的最大时间线值
     VkInstance instance_ = VK_NULL_HANDLE;  // Vulkan 实例，应用与 Vulkan 驱动的顶层连接句柄
     VkPhysicalDevice physical_device_ = VK_NULL_HANDLE;  // 选中的物理设备（GPU）
     VkDevice device_ = VK_NULL_HANDLE;  // 逻辑设备，创建/销毁各类 Vulkan 资源的句柄
@@ -1450,9 +769,7 @@ private:  // 以下为内部实现细节，不对外暴露
     uint32_t min_image_count_ = 2;  // 交换链最小图像数，2 表示双缓冲
     bool swap_chain_rebuild_ = false;  // 交换链需重建标志，窗口尺寸变化或呈现失败时置位
     float main_scale_ = 1.0f;  // 主显示器 DPI 内容缩放因子，用于窗口尺寸与字号缩放
-    LinuxDynamicTextureSet udp_video_textures_;  // UDP 图传视频流的双缓冲纹理
-    LinuxVideoTexture mini_map_texture_;  // 小地图静态纹理
-    LinuxVideoTexture mini_map_terrain_texture_;  // 地形分层叠加层静态纹理（按 M 键开关）
+    std::unique_ptr<RoboGo::platform::detail::VulkanTextureManager> textures_;  // 静态纹理与 UDP 动态纹理环管理器
     bool initialized_ = false;  // 后端已完成 Vulkan/ImGui 初始化并可销毁资源的标志
     bool game_input_captured_ = false;  // 游戏输入捕获状态，启用时窗口独占键鼠输入
 };
