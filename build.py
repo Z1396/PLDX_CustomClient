@@ -181,6 +181,9 @@ def configure_linux():
     missing = []
     if not os.path.isfile("/usr/include/vulkan/vulkan.h"):
         missing.append("libvulkan-dev")
+    if not os.path.isfile("/usr/include/libyuv.h"):
+        # 视频 YUV->RGBA 转换依赖 libyuv 的 SIMD 实现；缺失时 CMake 会直接报错。
+        missing.append("libyuv-dev")
     if not os.path.isfile("/usr/include/GLFW/glfw3.h"):
         # GLFW 由 FetchContent 从 3rdparty_downloads/glfw 编译，不需要系统 glfw 开发包，
         # 但 X11/Wayland 的头文件必须在，否则 glfw 自身编译会失败。
@@ -227,7 +230,11 @@ def run_target():
     info("启动 RoboGo ...")
     if RUN_ARGS:
         info("程序参数: " + " ".join(RUN_ARGS))
-    r = subprocess.run([exe_path] + RUN_ARGS)
+    try:
+        r = subprocess.run([exe_path] + RUN_ARGS)
+    except KeyboardInterrupt:
+        # Ctrl+C 已发送给子进程；直接安静退出，不打印 Python 栈回溯。
+        sys.exit(130)
     sys.exit(r.returncode)
 
 # -------------------------- 参数解析 --------------------------

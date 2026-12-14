@@ -132,6 +132,17 @@ target_include_directories(imgui PUBLIC
 # 原来直接写裸库名 vulkan，等价于 -lvulkan，依赖 loader 恰好在系统默认搜索路径里；
 # 换发行版 / 交叉编译 / SDK 装在非标准位置时会静默链接失败，且拿不到头文件路径。
 find_package(Vulkan REQUIRED)
+# libyuv：YUV(NV12/I420)->RGBA 的 SIMD 加速转换（系统包 libyuv-dev）。
+find_path(LIBYUV_INCLUDE_DIR NAMES libyuv.h)
+find_library(LIBYUV_LIBRARY NAMES yuv)
+if(NOT LIBYUV_INCLUDE_DIR OR NOT LIBYUV_LIBRARY)
+    message(FATAL_ERROR "未找到 libyuv：请安装 libyuv-dev（sudo apt install libyuv-dev）")
+endif()
+add_library(libyuv::libyuv UNKNOWN IMPORTED)
+set_target_properties(libyuv::libyuv PROPERTIES
+    IMPORTED_LOCATION "${LIBYUV_LIBRARY}"
+    INTERFACE_INCLUDE_DIRECTORIES "${LIBYUV_INCLUDE_DIR}"
+)
 target_link_libraries(imgui PUBLIC
     glfw
     Vulkan::Vulkan
@@ -286,6 +297,7 @@ target_link_libraries(RoboGo PRIVATE
     imgui
     readerwriterqueue
     stb
+    libyuv::libyuv
 )
 
 # 拆分全局 PCH 后，第三方头改由各 TU 显式包含，原本只在构建 PCH 时报一次的风格类诊断
@@ -366,6 +378,7 @@ add_executable(VideoReceiverTests
     src/video/video_types.cpp
     src/video/video_decoder.cpp
     src/video/video_stats.cpp
+    src/video/rgba_image_transform.cpp
     src/app/perf_stats.cpp
     src/logging/logging.cpp
     ${EMBEDDED_RESOURCE_SOURCES}
@@ -385,6 +398,7 @@ target_link_libraries(VideoReceiverTests PRIVATE
     imgui
     readerwriterqueue
     stb
+    libyuv::libyuv
 )
 add_test(NAME video_receiver COMMAND VideoReceiverTests)
 

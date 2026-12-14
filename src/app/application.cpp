@@ -10,6 +10,7 @@ extern "C" {  // FFmpeg 为 C 接口，需按 C 链接方式包含
 }
 #include <readerwriterqueue.h>
 #include <messages.pb.h>
+#include <libyuv.h>  // YUV(NV12/I420)->RGBA 的 SIMD 加速转换
 // [/pch-split]
 #include "application.hpp"  // 本编译单元的主头文件(声明 ParseLaunchOptions / RunApplication)
 #include <expected>  // std::expected / std::unexpected（C++23）
@@ -193,35 +194,66 @@ public:  // 对外只暴露"转换"与"翻转开关"
             return std::unexpected(VideoConvertError::NullFrame);  // 上游解码失败时可能给出空指针
         }
 
-        // 仅支持 NV12（semi-planar 半平面,） / YUV420P（I420，planar 三平面） 两种常见图传像素格式，其它格式视为不可处理。
+        // 仅支持 NV12（semi-planar 半平面） / YUV420P（I420，planar 三平面） 两种常见图传像素格式，其它格式视为不可处理。
         if (frame->format != AV_PIX_FMT_NV12 && frame->format != AV_PIX_FMT_YUV420P) {  // 两种 4:2:0 布局，覆盖绝大多数图传编码输出
             return std::unexpected(VideoConvertError::UnsupportedPixelFormat);  // 不支持则直接放弃该帧
         }
 
-        // SwsContext 是 FFmpeg swscale 模块的图像转换上下文句柄，专门做像素格式转换、缩放、裁剪。
-        // 即 NV12 / YUV420P -> RGBA 的转换器。
-        // 获取或复用 sws 上下文：源为当前 YUV 格式，目标为同尺寸 RGBA。
-        // 使用 SWS_FAST_BILINEAR 保证实时性；sws_getCachedContext 在参数不变时会直接复用旧上下文。
-        sws_context_ = sws_getCachedContext(  // 参数不变则返回原上下文，避免每帧重建开销
-                sws_context_,  // 旧上下文；首次为 nullptr
-                frame->width, frame->height, static_cast<AVPixelFormat>(frame->format),  // 源：宽、高、像素格式(NV12/YUV420P)
-                frame->width, frame->height, AV_PIX_FMT_RGBA,  // 目标：同宽同高，RGBA 交错格式(每像素 4 字节)
-                SWS_FAST_BILINEAR, nullptr, nullptr, nullptr);  // 快速双线性：质量够用且开销低；后三个为滤镜参数(不使用)
-        if (sws_context_ == nullptr) { // 上下文创建失败(如内存不足)
-            return std::unexpected(VideoConvertError::SwsContextFailed);  // 放弃该帧，下帧会再次尝试创建
+        VideoFrame video_frame = AcquireFrame(frame->width, frame->height);  // 从池中取缓冲（同尺寸不清零、不重新分配）
+        const int destination_stride = video_frame.width * 4;  // 目标每行字节数（RGBA，紧密排列）
+
+        // 优先走 libyuv 的 SIMD 转换：NV12/I420 -> ABGR。
+        // 在小端平台上 ABGR 的内存字节序即为 R,G,B,A，与 Vulkan R8G8B8A8_UNORM 一致。
+        bool converted = false;
+        const bool even_dimensions = (frame->width % 2 == 0) && (frame->height % 2 == 0);
+        const bool positive_strides =
+                frame->linesize[0] > 0 && frame->linesize[1] > 0 &&
+                (frame->format != AV_PIX_FMT_YUV420P || frame->linesize[2] > 0);
+        if (even_dimensions && positive_strides) {
+            if (frame->format == AV_PIX_FMT_NV12) {
+                converted = libyuv::NV12ToABGR(
+                                    frame->data[0], frame->linesize[0],
+                                    frame->data[1], frame->linesize[1],
+                                    video_frame.buffer.data(), destination_stride,
+                                    video_frame.width, video_frame.height) == 0;
+            } else {
+                converted = libyuv::I420ToABGR(
+                                    frame->data[0], frame->linesize[0],
+                                    frame->data[1], frame->linesize[1],
+                                    frame->data[2], frame->linesize[2],
+                                    video_frame.buffer.data(), destination_stride,
+                                    video_frame.width, video_frame.height) == 0;
+            }
+            if (converted && !libyuv_logged_) {
+                SPDLOG_INFO("YUV->RGBA 转换已启用 libyuv SIMD 路径");
+                libyuv_logged_ = true;
+            }
         }
 
-        VideoFrame video_frame = AcquireFrame(frame->width, frame->height);  // 从池中取缓冲（同尺寸不清零、不重新分配）
-        uint8_t *dest_data[1] = {video_frame.buffer.data()}; // sws_scale 需要目标平面指针数组
-        int dest_linesize[1] = {frame->width * 4}; // 目标每行字节数(紧密排列，无 padding)
-        // 执行 YUV -> RGBA 的实际转换；返回转换出的行数。
-        const int scaled_height = sws_scale(sws_context_,  // 转换上下文
-                                            frame->data, frame->linesize,  // 源平面指针与每行字节数(YUV 各平面 stride)
-                                            0, frame->height,  // 从第 0 行开始，转换整帧高度
-                                            dest_data, dest_linesize);  // 目标平面指针与 stride
-        // 行数不符说明转换异常
-        if (scaled_height != frame->height) {  // 正常情况下应等于输入高度
-            return std::unexpected(VideoConvertError::IncompleteConversion);  // 转换不完整则丢弃该帧
+        // 兜底：奇数尺寸、负 stride 或 libyuv 失败时仍走 swscale，保证兼容性。
+        if (!converted) {
+            // SwsContext 是 FFmpeg swscale 模块的图像转换上下文句柄，专门做像素格式转换、缩放、裁剪。
+            // 使用 SWS_FAST_BILINEAR 保证实时性；sws_getCachedContext 在参数不变时会直接复用旧上下文。
+            sws_context_ = sws_getCachedContext(  // 参数不变则返回原上下文，避免每帧重建开销
+                    sws_context_,  // 旧上下文；首次为 nullptr
+                    frame->width, frame->height, static_cast<AVPixelFormat>(frame->format),  // 源：宽、高、像素格式(NV12/YUV420P)
+                    frame->width, frame->height, AV_PIX_FMT_RGBA,  // 目标：同宽同高，RGBA 交错格式(每像素 4 字节)
+                    SWS_FAST_BILINEAR, nullptr, nullptr, nullptr);  // 快速双线性：质量够用且开销低；后三个为滤镜参数(不使用)
+            if (sws_context_ == nullptr) { // 上下文创建失败(如内存不足)
+                return std::unexpected(VideoConvertError::SwsContextFailed);  // 放弃该帧，下帧会再次尝试创建
+            }
+
+            uint8_t *dest_data[1] = {video_frame.buffer.data()}; // sws_scale 需要目标平面指针数组
+            int dest_linesize[1] = {destination_stride}; // 目标每行字节数(紧密排列，无 padding)
+            // 执行 YUV -> RGBA 的实际转换；返回转换出的行数。
+            const int scaled_height = sws_scale(sws_context_,  // 转换上下文
+                                                frame->data, frame->linesize,  // 源平面指针与每行字节数(YUV 各平面 stride)
+                                                0, frame->height,  // 从第 0 行开始，转换整帧高度
+                                                dest_data, dest_linesize);  // 目标平面指针与 stride
+            // 行数不符说明转换异常
+            if (scaled_height != frame->height) {  // 正常情况下应等于输入高度
+                return std::unexpected(VideoConvertError::IncompleteConversion);  // 转换不完整则丢弃该帧
+            }
         }
         // 按开关决定是否对 RGBA 缓冲做 180 度旋转(图传画面方向修正)。
         if (!RoboGo::video::ApplyRgba180Rotation(video_frame.buffer,  // 就地旋转 RGBA 缓冲
@@ -251,8 +283,9 @@ private:  // 内部状态
     static constexpr std::size_t kMaxPooledFrames = 4;  // 池容量：队列上限也是 4，刚好对应
     std::mutex frame_pool_mutex_;                       // 保护 frame_pool_ 的互斥量
     std::vector<std::vector<uint8_t>> frame_pool_;      // 空闲像素缓冲池（每个约 8MB）
-    SwsContext *sws_context_ = nullptr; // sws 上下文(惰性创建并复用)
+    SwsContext *sws_context_ = nullptr; // sws 上下文(惰性创建并复用，仅作 libyuv 失败时的兜底)
     std::atomic<bool> invert_udp_video_ = false; // 180 度旋转开关(跨线程读写)
+    bool libyuv_logged_ = false; // 是否已记录一次 libyuv 路径启用日志（仅解码线程访问）
 };
 
 // 视频帧队列上限：UI 线程每帧只取最新一帧，中间的全是垃圾。
@@ -364,8 +397,8 @@ public:  // 构造初始化各组件，之后由主循环调用 ProcessMessages 
      * @note 思路：成员初始化列表中依次构造转换器、MQTT 客户端、视频流管理器、串口控制器，最后创建一个专用线程运行 Asio io_context。
      */
     explicit BackgroundServices(const LaunchOptions &options)  // explicit：防止 LaunchOptions 被隐式转换
-        :   udp_frame_converter_(options.invert_udp_video), // AvFrameRgbaConverterUDP udp_frame_converter_帧转换器(带初始旋转开关)
-        
+        :   // AvFrameRgbaConverterUDP udp_frame_converter_帧转换器(带初始旋转开关)
+            udp_frame_converter_(options.invert_udp_video),
             // MQTT 客户端：连接裁判系统；收到消息时投递到主线程消息队列。
             mqtt_client_(io_context_,  // 共用本类的 io_context
                         options.mqtt_host,  // 解析后的 broker 主机
@@ -375,7 +408,8 @@ public:  // 构造初始化各组件，之后由主循环调用 ProcessMessages 
                         options.mqtt_subscribe_qos1),  // 下行订阅 QoS1；--mqtt-qos0 回退
                         
             // UDP 视频流管理器：绑定 0.0.0.0:video_port 接收图传；每解出一帧调用回调。
-            video_stream_manager_(io_context_,  // 同一个执行器，避免多线程竞争
+            // 使用独立的 video_io_context_，避免图传突发占满 MQTT 的 IO 线程。
+            video_stream_manager_(video_io_context_,  // 视频专用执行器，与 MQTT 隔离
                                     boost::asio::ip::udp::endpoint(boost::asio::ip::udp::v4(), options.parsed_video_port),
                                     [this](const AVFrame *frame,
                                            std::chrono::steady_clock::time_point reassembled_at) {
@@ -412,12 +446,19 @@ public:  // 构造初始化各组件，之后由主循环调用 ProcessMessages 
                                    HandleControllerFrame(frame, serial_raw, serial_scale);  // 解码并注入键鼠
                                }),
 
-            // IO 线程：运行 Asio 事件循环，承接 MQTT 与 UDP 的异步操作。
+            // IO 线程：运行 Asio 事件循环，承接 MQTT 与串口的异步操作。
             io_thread_([this]() {  // 新线程入口：整个 IO 线程都跑在 io_context_.run() 里
                 SPDLOG_INFO("IO线程已启动");  // 标记后台线程就绪
                 io_context_.run(); // 阻塞运行，直到 io_context_.stop()
                 SPDLOG_INFO("IO线程已退出");  // 说明 stop() 已生效，线程即将结束
             }),  // IO 线程 lambda 结束
+
+            // 视频 IO 线程：独立运行 UDP 收包协程，隔离图传突发对 MQTT 的影响。
+            video_io_thread_([this]() {
+                SPDLOG_INFO("视频IO线程已启动");
+                video_io_context_.run();
+                SPDLOG_INFO("视频IO线程已退出");
+            }),
 
             video_test_enabled_(options.video_test) // 初始化列表最后一项：是否启用合成视频源
             {  
@@ -431,7 +472,7 @@ public:  // 构造初始化各组件，之后由主循环调用 ProcessMessages 
                     }
                     serial_controller_.Start();  // 打开端口并投递第一次异步读
                 } else {
-                    SPDLOG_INFO("未配置外接串口手柄（如需启用：--serial COM3）");
+                    SPDLOG_INFO("未配置外接串口手柄（如需启用：--serial /dev/ttyUSB0）");
                 }
                 // 所有成员构造完成后再绑定指令服务与 UI 动作门面；退出时在 Stop() 中先 Unbind。
                 RoboGo::io::CommandActions::Default().Bind(&mqtt_client_);
@@ -579,7 +620,11 @@ public:  // 构造初始化各组件，之后由主循环调用 ProcessMessages 
         }  // 结束自检线程回收
         serial_controller_.Stop();  // 停串口：关端口即可，挂起的异步读会立刻以 operation_aborted 返回
         mqtt_client_.stop(); // 停止 MQTT
-        video_stream_manager_.stop(); // 停止 UDP 视频接收
+        video_stream_manager_.stop(); // 停止 UDP 视频接收与解码线程
+        video_io_context_.stop(); // 让视频 IO 线程的 run() 返回
+        if (video_io_thread_.joinable()) {
+            video_io_thread_.join(); // 等待视频 IO 线程退出
+        }
         io_context_.stop(); // 让 io_context.run() 返回
         if (io_thread_.joinable()) {  // 线程可能已被回收
             io_thread_.join(); // 等待 IO 线程退出
@@ -601,7 +646,8 @@ private:  // 内部工具与成员
         return latest_frame;  // 返回最后一帧(可能为空)
     }
 
-    boost::asio::io_context io_context_; // Asio 事件循环
+    boost::asio::io_context io_context_; // Asio 事件循环（MQTT/串口）
+    boost::asio::io_context video_io_context_; // 视频专用 Asio 事件循环（UDP 收包）
     moodycamel::ReaderWriterQueue<std::pair<std::string, std::string>> message_queue_; // MQTT 消息队列
     moodycamel::ReaderWriterQueue<VideoFrame> video_frame_queue_; // UDP 视频帧队列
     AvFrameRgbaConverter udp_frame_converter_; // YUV->RGBA 转换器
@@ -609,6 +655,7 @@ private:  // 内部工具与成员
     RoboGo::video::VideoStreamManager video_stream_manager_; // UDP 视频流管理器
     RoboGo::io::SerialController serial_controller_; // 外接 RS232 手柄（自定义终端的输入外设）
     std::thread io_thread_; // IO 线程
+    std::thread video_io_thread_; // 视频 IO 线程
     std::thread video_test_thread_;                 // 合成视频源线程（仅 --video-test 时启动）
     std::atomic<bool> video_test_stop_{false};      // 合成视频源停止标志
     const bool video_test_enabled_ = false;         // 是否启用合成视频源
@@ -740,7 +787,7 @@ LaunchOptions ParseLaunchOptions(const std::vector<std::string> &args) {  // 只
             ++i; // 跳过已消费的值
         } else if (args[i] == "--video-test") { // --video-test：用合成画面替代图传
             options.video_test = true; // 打开合成视频源
-        } else if (args[i] == "--serial" && i + 1 < args.size()) { // --serial COM3：启用外接 RS232 手柄
+        } else if (args[i] == "--serial" && i + 1 < args.size()) { // --serial /dev/ttyUSB0：启用外接 RS232 手柄
             options.serial_port = args[i + 1]; // 取下一个参数作为串口设备名
             ++i; // 跳过已消费的值
         } else if (args[i] == "--serial-baud" && i + 1 < args.size()) { // --serial-baud 115200

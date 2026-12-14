@@ -13,15 +13,24 @@ extern "C" {
 
 #include <chrono>
 #include <map>
+#include <memory>
+#include <mutex>
 
 namespace RoboGo::video {
+
+// UDP 分片缓冲：pooled=true 表示来自固定块池，释放时应归还而不是 delete[]。
+struct QueuedPacket {
+    uint8_t *data = nullptr;
+    size_t size = 0;
+    bool pooled = false;
+};
 
 struct FrameShards {
     bool is_valid = false;
     uint32_t frame_id = 0;
     uint32_t frame_bytes = 0;
     uint32_t collected_frame_bytes = 0;
-    std::map<uint16_t, std::pair<uint8_t *, size_t>> shards;
+    std::map<uint16_t, QueuedPacket> shards;
 };
 
 class VideoShardsManager {
@@ -55,9 +64,18 @@ private:
     void reset_stream_state(bool count_abandoned);
     void drain_packet_queue();
     void discard_old_frames(uint32_t newest_frame_id);
-    static void reset_frame_shards(FrameShards &frame_shards);
+    void reset_frame_shards(FrameShards &frame_shards);
 
-    moodycamel::BlockingReaderWriterQueue<std::pair<uint8_t *, size_t>> packet_queue;
+    // 分片缓冲池：绝大多数 UDP 包 <= 2KB，用固定块复用避免每包 new[]/delete[]。
+    // 超过块大小的包仍走普通 new[]，由 pooled 标记区分释放方式。
+    static constexpr std::size_t kPacketPoolBlockSize = 2048;
+    static constexpr std::size_t kPacketPoolMaxBlocks = 1024;
+    QueuedPacket AcquirePacketBuffer(std::size_t size);
+    void ReleasePacketBuffer(QueuedPacket &packet);
+
+    std::mutex packet_pool_mutex;
+    std::vector<std::unique_ptr<uint8_t[]>> packet_pool;
+    moodycamel::BlockingReaderWriterQueue<QueuedPacket> packet_queue;
 
     uint32_t fixed_frame_id_start = 0;
     uint32_t max_frame_id = 0;

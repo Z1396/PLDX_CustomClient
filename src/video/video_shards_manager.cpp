@@ -40,18 +40,66 @@ void VideoShardsManager::on_receive_shard(const uint8_t *data, const size_t size
     perf::AddVideoCounter(VideoCounter::Packets);
     perf::AddVideoCounter(VideoCounter::Bytes, size);
 
-    auto *packet = new uint8_t[size];
-    std::memcpy(packet, data, size);
-    packet_queue.emplace(packet, size);
+    QueuedPacket packet = AcquirePacketBuffer(size);
+    if (packet.data == nullptr) [[unlikely]] {
+        perf::AddVideoCounter(VideoCounter::BadPackets);
+        SPDLOG_ERROR("视频分片缓冲分配失败 bytes={}", size);
+        return;
+    }
+    std::memcpy(packet.data, data, size);
+    packet_queue.emplace(packet);
+}
+
+QueuedPacket VideoShardsManager::AcquirePacketBuffer(const size_t size) {
+    if (size <= kPacketPoolBlockSize) {
+        {
+            std::lock_guard<std::mutex> lock(packet_pool_mutex);
+            if (!packet_pool.empty()) {
+                std::unique_ptr<uint8_t[]> block = std::move(packet_pool.back());
+                packet_pool.pop_back();
+                return QueuedPacket{block.release(), size, true};
+            }
+        }
+        try {
+            std::unique_ptr<uint8_t[]> block(new uint8_t[kPacketPoolBlockSize]);
+            return QueuedPacket{block.release(), size, true};
+        } catch (const std::bad_alloc &) {
+            return {};
+        }
+    }
+    try {
+        std::unique_ptr<uint8_t[]> block(new uint8_t[size]);
+        return QueuedPacket{block.release(), size, false};
+    } catch (const std::bad_alloc &) {
+        return {};
+    }
+}
+
+void VideoShardsManager::ReleasePacketBuffer(QueuedPacket &packet) {
+    if (packet.data == nullptr) {
+        return;
+    }
+    if (packet.pooled) {
+        std::unique_ptr<uint8_t[]> block(packet.data);
+        {
+            std::lock_guard<std::mutex> lock(packet_pool_mutex);
+            if (packet_pool.size() < kPacketPoolMaxBlocks) {
+                packet_pool.push_back(std::move(block));
+            }
+        }
+    } else {
+        delete[] packet.data;
+    }
+    packet = QueuedPacket{};
 }
 
 bool VideoShardsManager::handle_once() {
     if (packet_queue.size_approx() >= kPacketBacklogHigh) {
         std::size_t trimmed_count = 0;
-        std::pair<uint8_t *, size_t> stale_packet;
+        QueuedPacket stale_packet;
         while (packet_queue.size_approx() > kPacketBacklogTrim &&
                packet_queue.try_dequeue(stale_packet)) {
-            delete[] stale_packet.first;
+            ReleasePacketBuffer(stale_packet);
             ++trimmed_count;
         }
         if (trimmed_count > 0) {
@@ -60,15 +108,16 @@ bool VideoShardsManager::handle_once() {
         }
     }
 
-    std::pair<uint8_t *, size_t> packet;
+    QueuedPacket packet;
     packet_queue.wait_dequeue(packet);
-    if (packet.first == nullptr) return false;
+    if (packet.data == nullptr) return false;
 
-    auto [data, size] = packet;
+    const uint8_t *data = packet.data;
+    const size_t size = packet.size;
     if (size <= kUdpHeaderBytes) [[unlikely]] {
         perf::AddVideoCounter(VideoCounter::BadPackets);
         SPDLOG_WARN("收到无效视频分片 bytes={}", size);
-        delete[] data;
+        ReleasePacketBuffer(packet);
         return true;
     }
 
@@ -78,7 +127,7 @@ bool VideoShardsManager::handle_once() {
     if (frame_bytes == 0 || frame_bytes > max_frame_bytes) [[unlikely]] {
         perf::AddVideoCounter(VideoCounter::BadPackets);
         SPDLOG_WARN("视频帧总长度非法 frame_id={} bytes={}", raw_frame_id, frame_bytes);
-        delete[] data;
+        ReleasePacketBuffer(packet);
         return true;
     }
 
@@ -108,7 +157,7 @@ bool VideoShardsManager::handle_once() {
 
     // 丢弃早已滑出窗口的过期分片。
     if (fixed_frame_id + static_cast<uint32_t>(cache_frame_size) < max_frame_id) {
-        delete[] data;
+        ReleasePacketBuffer(packet);
         return true;
     }
 
@@ -124,13 +173,13 @@ bool VideoShardsManager::handle_once() {
         perf::AddVideoCounter(VideoCounter::BadPackets);
         SPDLOG_WARN("同一视频帧声明长度变化 frame_id={} old={} new={}",
                     fixed_frame_id, frame.frame_bytes, frame_bytes);
-        delete[] data;
+        ReleasePacketBuffer(packet);
         return true;
     }
 
     if (frame.shards.contains(shard_id)) {
         perf::AddVideoCounter(VideoCounter::DuplicateShards);
-        delete[] data;
+        ReleasePacketBuffer(packet);
         return true;
     }
 
@@ -138,12 +187,12 @@ bool VideoShardsManager::handle_once() {
     if (frame.collected_frame_bytes > frame.frame_bytes ||
         payload_bytes > frame.frame_bytes - frame.collected_frame_bytes) {
         perf::AddVideoCounter(VideoCounter::BadPackets);
-        delete[] data;
+        ReleasePacketBuffer(packet);
         return true;
     }
 
     frame.collected_frame_bytes += payload_bytes;
-    frame.shards.emplace(shard_id, std::pair<uint8_t *, size_t>{data, size});
+    frame.shards.emplace(shard_id, packet);
 
     if (frame.collected_frame_bytes < frame.frame_bytes) {
         return true;
@@ -187,8 +236,8 @@ bool VideoShardsManager::handle_once() {
     full_frame.reserve(frame.frame_bytes);
     for (const auto &[id, shard] : frame.shards) {
         (void)id;
-        full_frame.insert(full_frame.end(), shard.first + kUdpHeaderBytes,
-                           shard.first + shard.second);
+        full_frame.insert(full_frame.end(), shard.data + kUdpHeaderBytes,
+                           shard.data + shard.size);
     }
 
     if (timed_frame_callback) {
@@ -215,7 +264,7 @@ void VideoShardsManager::discard_old_frames(const uint32_t newest_frame_id) {
 }
 
 void VideoShardsManager::wake() {
-    packet_queue.emplace(nullptr, 0);
+    packet_queue.emplace(QueuedPacket{nullptr, 0, false});
 }
 
 void VideoShardsManager::reset() {
@@ -240,15 +289,15 @@ void VideoShardsManager::reset_stream_state(const bool count_abandoned) {
 }
 
 void VideoShardsManager::drain_packet_queue() {
-    std::pair<uint8_t *, size_t> packet;
+    QueuedPacket packet;
     while (packet_queue.try_dequeue(packet)) {
-        delete[] packet.first;
+        ReleasePacketBuffer(packet);
     }
 }
 
 void VideoShardsManager::reset_frame_shards(FrameShards &frame_shards) {
-    for (const auto &item : frame_shards.shards | std::views::values) {
-        delete[] item.first;
+    for (auto &item : frame_shards.shards | std::views::values) {
+        ReleasePacketBuffer(item);
     }
     frame_shards = FrameShards{};
 }

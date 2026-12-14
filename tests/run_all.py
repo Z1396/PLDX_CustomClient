@@ -234,6 +234,16 @@ def step_app_smoke(use_xvfb: bool) -> StepResult:
         if "failed=0" not in text:
             return StepResult("启动冒烟", "failed", time.monotonic() - started,
                               "SUBACK 存在失败 topic", str(app_log))
+
+        def video_ring_ready() -> bool:
+            if not app_log.exists():
+                return False
+            current = app_log.read_text(encoding="utf-8", errors="replace")
+            return "UDP 视频纹理环已创建" in current
+
+        if not wait_until(video_ring_ready, 10.0, interval_s=0.1):
+            return StepResult("启动冒烟", "failed", time.monotonic() - started,
+                              "10s 内未创建 UDP 视频纹理环", str(app_log))
         ui_status, ui_detail = capture_ui_screenshot(env, RESULTS_DIR / "smoke_ui.png")
         status = "failed" if ui_status == "failed" else "passed"
         return StepResult("启动冒烟", status, time.monotonic() - started,

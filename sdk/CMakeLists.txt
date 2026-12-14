@@ -86,6 +86,7 @@ target_link_libraries(rm2027_sdk
         async_mqtt_asio_bind
         ffmpeg
         readerwriterqueue
+        libyuv::libyuv
 )
 if(TARGET utf8_validity)
     target_link_libraries(rm2027_sdk PRIVATE utf8_validity)
@@ -127,6 +128,7 @@ target_link_libraries(rm2027_c
         protobuf::libprotobuf-lite
         ffmpeg
         readerwriterqueue
+        libyuv::libyuv
 )
 if(TARGET spdlog::spdlog_header_only)
     target_link_libraries(rm2027_c PRIVATE spdlog::spdlog_header_only)

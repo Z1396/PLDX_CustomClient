@@ -9,3 +9,7 @@ vulkan_pipeline_cache.bin
 __pycache__/
 .workbuddy/memory/
 /.workbuddy/tmp/
+/3rdparty/
+/workbuddy/
+.github/
+/docs/

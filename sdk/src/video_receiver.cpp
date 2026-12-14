@@ -9,6 +9,7 @@ extern "C" {
 #include <libavutil/imgutils.h>
 #include <libswscale/swscale.h>
 }
+#include <libyuv.h>  // NV12/I420 -> RGBA 的 SIMD 加速转换
 
 #include <boost/asio.hpp>
 
@@ -154,23 +155,46 @@ private:
         const std::size_t pixel_bytes =
                 static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4U;
 
-        SwsContext *sws = sws_getCachedContext(
-                sws_, width, height, static_cast<AVPixelFormat>(frame->format), width, height,
-                AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr, nullptr, nullptr);
-        if (sws == nullptr) {
-            SetError("YUV->RGBA 转换上下文创建失败");
-            return;
-        }
-        sws_ = sws;
-
         std::vector<std::uint8_t> rgba(pixel_bytes);
-        std::uint8_t *destination[4] = {rgba.data(), nullptr, nullptr, nullptr};
-        int destination_linesize[4] = {width * 4, 0, 0, 0};
-        const int scaled = sws_scale(sws, frame->data, frame->linesize, 0, height, destination,
-                                     destination_linesize);
-        if (scaled <= 0) {
-            SetError("YUV->RGBA 转换失败");
-            return;
+
+        // 优先 libyuv SIMD 转换；ABGR 在小端平台的内存字节序就是 RGBA。
+        bool converted = false;
+        const bool even_dimensions = (width % 2 == 0) && (height % 2 == 0);
+        const bool positive_strides =
+                frame->linesize[0] > 0 && frame->linesize[1] > 0 &&
+                (frame->format != AV_PIX_FMT_YUV420P || frame->linesize[2] > 0);
+        if (even_dimensions && positive_strides) {
+            if (frame->format == AV_PIX_FMT_NV12) {
+                converted = libyuv::NV12ToABGR(frame->data[0], frame->linesize[0],
+                                               frame->data[1], frame->linesize[1],
+                                               rgba.data(), width * 4, width, height) == 0;
+            } else if (frame->format == AV_PIX_FMT_YUV420P) {
+                converted = libyuv::I420ToABGR(frame->data[0], frame->linesize[0],
+                                               frame->data[1], frame->linesize[1],
+                                               frame->data[2], frame->linesize[2],
+                                               rgba.data(), width * 4, width, height) == 0;
+            }
+        }
+
+        // 兜底：非 NV12/YUV420P、奇数尺寸或 libyuv 失败时仍走 swscale。
+        if (!converted) {
+            SwsContext *sws = sws_getCachedContext(
+                    sws_, width, height, static_cast<AVPixelFormat>(frame->format), width, height,
+                    AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr, nullptr, nullptr);
+            if (sws == nullptr) {
+                SetError("YUV->RGBA 转换上下文创建失败");
+                return;
+            }
+            sws_ = sws;
+
+            std::uint8_t *destination[4] = {rgba.data(), nullptr, nullptr, nullptr};
+            int destination_linesize[4] = {width * 4, 0, 0, 0};
+            const int scaled = sws_scale(sws, frame->data, frame->linesize, 0, height, destination,
+                                         destination_linesize);
+            if (scaled <= 0) {
+                SetError("YUV->RGBA 转换失败");
+                return;
+            }
         }
 
         {

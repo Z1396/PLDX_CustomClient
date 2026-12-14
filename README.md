@@ -20,6 +20,7 @@ bash tools/setup_ubuntu.sh      # 安装编译器、Vulkan、GLFW 所需的 X11/
 脚本会检查 GCC 版本（需 12+，因项目使用 C++23 `std::expected`）并用 `vulkaninfo` 确认有真实 GPU。
 GLFW 由 `3rdparty_downloads/glfw` 编译，不依赖系统 `libglfw-dev`。
 随附 FFmpeg 含 libx265 HEVC 编码器（GPL v2+），链接与运行需要 `libx265-dev` / `libx265.so.199`，安装脚本已包含。
+视频 YUV→RGBA 转换使用 `libyuv` 的 SIMD 实现，需要安装 `libyuv-dev`（安装脚本已包含）。
 
 ### 二、编译代码
 

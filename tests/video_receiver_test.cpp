@@ -8,8 +8,10 @@
 
 #include "app/perf_stats.hpp"
 #include "embedded_hevc_param_sets_2026.h"
+#include "video/rgba_image_transform.hpp"
 #include "video/video_decoder.hpp"
 #include "video/video_shards_manager.hpp"
+#include <libyuv.h>  // 验证 ABGR 在小端平台的内存字节序
 namespace {
 
 int checks = 0;
@@ -212,6 +214,93 @@ void TestDecoderCapabilities() {
           "missing external param set file is an explicit error");
 }
 
+void TestLargeShardBuffer() {
+    // 超过固定块大小（2KB）的分片走独立分配路径，验证重组内容与长度仍然正确。
+    Harness h;
+    Bytes part0(3000, 0xAA);
+    Bytes part1(3000, 0xBB);
+    const std::uint32_t total = static_cast<std::uint32_t>(part0.size() + part1.size());
+    h.Send(MakePacket(1, 0, total, part0));
+    h.Send(MakePacket(1, 1, total, part1));
+    CheckEq(static_cast<long long>(h.frames.size()), 1, "large shards produce one frame");
+    if (h.frames.size() == 1) {
+        Bytes expected = part0;
+        expected.insert(expected.end(), part1.begin(), part1.end());
+        Check(h.frames[0] == expected, "large shards reassemble in order");
+    }
+}
+
+void TestLibyuvAbgrOrder() {
+    // BT.601 limited-range 红色：Y=76, U=85, V=255。
+    // I420ToABGR 在小端平台应按 R,G,B,A 写入内存，才能直接作为 Vulkan R8G8B8A8 纹理。
+    const std::uint8_t y[4] = {76, 76, 76, 76};
+    const std::uint8_t u[1] = {85};
+    const std::uint8_t v[1] = {255};
+    std::uint8_t abgr[16] = {};
+    Check(libyuv::I420ToABGR(y, 2, u, 1, v, 1, abgr, 8, 2, 2) == 0,
+          "libyuv I420ToABGR succeeds");
+    Check(abgr[0] > 200 && abgr[1] < 50 && abgr[2] < 50 && abgr[3] == 255,
+          "libyuv ABGR memory order is RGBA");
+}
+
+void TestRgba180Rotation() {
+    using RoboGo::video::ApplyRgba180Rotation;
+
+    // 关闭旋转：只做参数校验，缓冲必须原样保留。
+    Bytes disabled{0, 1, 2, 3, 4, 5, 6, 7};
+    const Bytes disabled_original = disabled;
+    Check(ApplyRgba180Rotation(disabled, 2, 1, false), "rotation disabled succeeds");
+    Check(disabled == disabled_original, "rotation disabled leaves buffer unchanged");
+
+    // 2x2 已知图案：像素顺序应整体反转。
+    Bytes square{0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4};
+    Check(ApplyRgba180Rotation(square, 2, 2, true), "2x2 rotation succeeds");
+    const Bytes square_expected{0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 1};
+    Check(square == square_expected, "2x2 rotation reverses pixel order");
+
+    // 1x1 与 0 像素：无需交换，内容保持不变。
+    Bytes single{9, 8, 7, 6};
+    Check(ApplyRgba180Rotation(single, 1, 1, true), "1x1 rotation succeeds");
+    Check(single == Bytes{9, 8, 7, 6}, "1x1 rotation keeps pixel");
+    Bytes empty;
+    Check(ApplyRgba180Rotation(empty, 0, 5, true), "zero-pixel rotation succeeds");
+
+    // 7 像素走逐像素收尾路径；8/9 像素覆盖批量路径与中间单像素。
+    auto make_pixels = [](const int count) {
+        Bytes data(static_cast<std::size_t>(count) * 4);
+        for (int i = 0; i < count; ++i) {
+            data[static_cast<std::size_t>(i) * 4 + 0] = static_cast<std::uint8_t>(i + 1);
+            data[static_cast<std::size_t>(i) * 4 + 1] = static_cast<std::uint8_t>(i + 11);
+            data[static_cast<std::size_t>(i) * 4 + 2] = static_cast<std::uint8_t>(i + 21);
+            data[static_cast<std::size_t>(i) * 4 + 3] = static_cast<std::uint8_t>(255 - i);
+        }
+        return data;
+    };
+    auto reference_reverse = [](const Bytes &data) {
+        Bytes reversed = data;
+        const std::size_t pixels = data.size() / 4;
+        for (std::size_t left = 0, right = pixels - 1; left < right; ++left, --right) {
+            for (std::size_t channel = 0; channel < 4; ++channel) {
+                std::swap(reversed[left * 4 + channel], reversed[right * 4 + channel]);
+            }
+        }
+        return reversed;
+    };
+    for (const int count : {7, 8, 9, 33}) {
+        Bytes actual = make_pixels(count);
+        const Bytes expected = reference_reverse(actual);
+        Check(ApplyRgba180Rotation(actual, count, 1, true),
+              "linear rotation succeeds");
+        Check(actual == expected, "linear rotation matches reference reversal");
+    }
+
+    // 非法尺寸/缓冲长度必须明确拒绝。
+    Bytes bad_size{1, 2, 3};
+    Check(!ApplyRgba180Rotation(bad_size, 1, 1, true), "rotation rejects mismatched buffer size");
+    Check(!ApplyRgba180Rotation(bad_size, -1, 1, true), "rotation rejects negative width");
+    Check(!ApplyRgba180Rotation(bad_size, 1, -1, true), "rotation rejects negative height");
+}
+
 }  // namespace
 
 int main() {
@@ -219,6 +308,9 @@ int main() {
     TestWrappedFrameId();
     TestEmbeddedParamSets();
     TestDecoderCapabilities();
+    TestLargeShardBuffer();
+    TestLibyuvAbgrOrder();
+    TestRgba180Rotation();
     std::printf("video_receiver: %d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

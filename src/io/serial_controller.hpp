@@ -47,7 +47,7 @@ public:
     /**
      * @brief 构造串口控制器（不打开端口）。
      * @param io_context 主程序共用的 Asio 执行上下文。
-     * @param port_name 串口设备名（"COM3" / "/dev/ttyUSB0"）。
+     * @param port_name 串口设备名（Linux 形如 "/dev/ttyUSB0" 或 "/dev/ttyACM0"）。
      * @param baud_rate 波特率（旧控制器固件为 115200）。
      * @param on_frame 收到完整帧时的回调。
      */

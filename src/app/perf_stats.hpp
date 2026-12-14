@@ -18,7 +18,7 @@ namespace RoboGo::app::perf {
 struct Metrics {
     double decode_ms = 0.0;      // 解码 send/receive 耗时（不含 YUV 转换）
     double convert_ms = 0.0;     // YUV->RGBA 转换耗时
-    double upload_ms = 0.0;      // 纹理上传耗时（只含提交命令，不含 GPU 等待）
+    double upload_ms = 0.0;      // 纹理上传耗时（含等待拷贝完成的 GPU 时间）
     double ui_ms = 0.0;          // 界面构建耗时
     double frame_ms = 0.0;       // 整帧耗时
     float fps = 0.0f;            // 渲染帧率
