@@ -1262,9 +1262,9 @@ private:  // 以下为内部实现细节，不对外暴露
 
         LinuxVideoTexture &texture = texture_set.textures[texture_set.next_index];
         if (timeline_supported_) {
-            // 该槽位上一次上传或采样它的渲染必须完成，才能安全覆写 staging 与图像。
-            // 3 槽轮换下这个等待通常早已满足，不会阻塞主线程。
-            if (!WaitTimelineValue(std::max(texture.upload_value, texture.last_render_value))) {
+            // CPU 只需等待该槽上一次上传拷贝完成，才能覆写 staging；
+            // 上一次渲染是否结束交给下面的上传提交在 GPU 侧等待，避免阻塞主线程。
+            if (!WaitTimelineValue(texture.upload_value)) {
                 return false;
             }
         } else if (texture.upload_pending) {  // 回退路径：等待上一次上传围栏
@@ -1336,6 +1336,10 @@ private:  // 以下为内部实现细节，不对外暴露
 
         const uint64_t signal_value = timeline_supported_ ? AllocateTimelineValue() : 0;
         VkTimelineSemaphoreSubmitInfo timeline_submit = {};
+        VkSemaphore upload_wait_semaphore = video_timeline_;
+        uint64_t upload_wait_value = texture.last_render_value;
+        VkPipelineStageFlags upload_wait_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+        const bool upload_waits_render = timeline_supported_ && texture.last_render_value > 0;
         if (timeline_supported_) {
             timeline_submit.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
             timeline_submit.signalSemaphoreValueCount = 1;
@@ -1343,6 +1347,15 @@ private:  // 以下为内部实现细节，不对外暴露
             submit_info.signalSemaphoreCount = 1;
             submit_info.pSignalSemaphores = &video_timeline_;
             submit_info.pNext = &timeline_submit;
+            if (upload_waits_render) {
+                // 上一次采样该槽位的渲染可能仍在 GPU 上执行：让拷贝在 TRANSFER 阶段等它结束，
+                // 而不是在 CPU 上阻塞主线程。
+                timeline_submit.waitSemaphoreValueCount = 1;
+                timeline_submit.pWaitSemaphoreValues = &upload_wait_value;
+                submit_info.waitSemaphoreCount = 1;
+                submit_info.pWaitSemaphores = &upload_wait_semaphore;
+                submit_info.pWaitDstStageMask = &upload_wait_stage;
+            }
         }
         VkResult err = vkQueueSubmit(queue_, 1, &submit_info,
                                      timeline_supported_ ? VK_NULL_HANDLE : texture.upload_fence);

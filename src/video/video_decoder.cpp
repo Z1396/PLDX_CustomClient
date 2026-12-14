@@ -208,12 +208,15 @@ bool VideoDecoder::OpenCodec(const VideoCodec codec, const bool software_only) {
         context->flags2 |= AV_CODEC_FLAG2_FAST;
         if (!hardware) {
             // 软解优先低延迟：slice 线程不会像 frame 线程那样引入整帧排队延迟。
-            // 线程数取物理核数的一半并限制在 2~4，避免与解码/渲染线程抢满 CPU。
+            // 线程数可由 --video-threads 显式指定；0 表示按核数自动取一半并限制在 2~4。
             const unsigned cores = std::thread::hardware_concurrency();
-            const int threads = std::clamp(static_cast<int>(cores / 2), 2, 4);
+            const int threads = config_.software_threads > 0
+                                        ? std::clamp(config_.software_threads, 1, 16)
+                                        : std::clamp(static_cast<int>(cores / 2), 2, 4);
             context->thread_count = threads;
             context->thread_type = FF_THREAD_SLICE;
-            SPDLOG_INFO("软件解码线程配置 threads={} thread_type=slice", threads);
+            SPDLOG_INFO("软件解码线程配置 threads={} thread_type=slice source={}",
+                        threads, config_.software_threads > 0 ? "命令行" : "自动");
         }
         if (codec == VideoCodec::Hevc) {
             const auto extradata = EffectiveHevcParamSets();

@@ -57,6 +57,7 @@ python3 tools/mock_rm_server.py --selftest
 | `--video-test` | 合成 1080p60 测试画面，无图传也可自检 |
 | `--capture off\|mqtt\|all` | 抓包档位，赛场建议 `off` 或 `mqtt` |
 | `--video_port 3334` | 图传 UDP 端口 |
+| `--video-threads 3` | 软解线程数；默认 0=自动（核数一半，2~4） |
 
 本地联调：`python3 tools/mock_rm_server.py --robot-id 3`，再启动 `./build/linux-release/RoboGo --dev`。
 抓包复盘：`python tools/mock_rm_server.py --replay logs/<会话>/network_capture.bin`（只回放 MQTT 下行）。

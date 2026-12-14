@@ -67,6 +67,7 @@ void ShowPerformancePanel() {
         ValueRow("累计包/字节", "%llu / %.2f MiB",
                  static_cast<unsigned long long>(m.packets),
                  static_cast<double>(m.bytes) / (1024.0 * 1024.0));
+        ValueRow("收包处理", "%.3f ms", m.packet_handle_ms);
         ErrorRow("坏包", m.bad_packets);
         ImGui::SameLine();
         ImGui::TextDisabled("队列丢弃 %llu",
@@ -79,6 +80,11 @@ void ShowPerformancePanel() {
         ImGui::SameLine();
         ImGui::TextDisabled("缺口 %llu", static_cast<unsigned long long>(m.frame_gaps));
         ErrorRow("重复分片", m.duplicate_shards);
+        ValueRow("分片池", "命中 %llu / 新建 %llu",
+                 static_cast<unsigned long long>(m.pool_hits),
+                 static_cast<unsigned long long>(m.pool_misses));
+        ValueRow("大包分配", "%llu",
+                 static_cast<unsigned long long>(m.large_packet_allocations));
 
         Section("解码  codec");
         ValueRow("解码 fps", "1s %.1f  5s %.1f", m.decode_fps_1s, m.decode_fps_5s);

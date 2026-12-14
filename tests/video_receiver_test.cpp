@@ -214,7 +214,27 @@ void TestDecoderCapabilities() {
           "missing external param set file is an explicit error");
 }
 
+void TestPacketPoolCounters() {
+    using RoboGo::video::VideoCounter;
+    const std::uint64_t hits_before = Counter(VideoCounter::PoolHits);
+    const std::uint64_t misses_before = Counter(VideoCounter::PoolMisses);
+    Harness h;
+    for (int frame = 1; frame <= 2; ++frame) {
+        const Bytes part0(100, 0x11);
+        const Bytes part1(100, 0x22);
+        h.Send(MakePacket(static_cast<std::uint16_t>(frame), 0, 200, part0));
+        h.Send(MakePacket(static_cast<std::uint16_t>(frame), 1, 200, part1));
+    }
+    CheckEq(static_cast<long long>(h.frames.size()), 2, "pool test produces two frames");
+    const std::uint64_t misses = Counter(VideoCounter::PoolMisses) - misses_before;
+    const std::uint64_t hits = Counter(VideoCounter::PoolHits) - hits_before;
+    Check(misses >= 2, "first frame allocates pool blocks");
+    Check(hits >= 2, "second frame reuses pooled blocks");
+}
+
 void TestLargeShardBuffer() {
+    using RoboGo::video::VideoCounter;
+    const std::uint64_t large_before = Counter(VideoCounter::LargePacketAllocations);
     // 超过固定块大小（2KB）的分片走独立分配路径，验证重组内容与长度仍然正确。
     Harness h;
     Bytes part0(3000, 0xAA);
@@ -223,6 +243,8 @@ void TestLargeShardBuffer() {
     h.Send(MakePacket(1, 0, total, part0));
     h.Send(MakePacket(1, 1, total, part1));
     CheckEq(static_cast<long long>(h.frames.size()), 1, "large shards produce one frame");
+    Check(Counter(VideoCounter::LargePacketAllocations) >= large_before + 2,
+          "large shards use independent allocations");
     if (h.frames.size() == 1) {
         Bytes expected = part0;
         expected.insert(expected.end(), part1.begin(), part1.end());
@@ -308,6 +330,7 @@ int main() {
     TestWrappedFrameId();
     TestEmbeddedParamSets();
     TestDecoderCapabilities();
+    TestPacketPoolCounters();
     TestLargeShardBuffer();
     TestLibyuvAbgrOrder();
     TestRgba180Rotation();

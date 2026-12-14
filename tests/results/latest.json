@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-08 19:10:44",
+  "generated_at": "2026-12-14 15:33:23",
   "root": "/root/ACE_RM26_CustomClient",
   "passed": 6,
   "failed": 0,
@@ -11,43 +11,43 @@
     {
       "name": "协议一致性",
       "status": "passed",
-      "duration_s": 0.06436186600149085,
+      "duration_s": 0.06447671500006891,
       "detail": "exit=0",
       "log": "/root/ACE_RM26_CustomClient/tests/results/protocol_check.log"
     },
     {
       "name": "构建",
       "status": "passed",
-      "duration_s": 0.16445586800000456,
+      "duration_s": 0.21505849999994098,
       "detail": "exit=0",
       "log": "/root/ACE_RM26_CustomClient/tests/results/build.log"
     },
     {
       "name": "CTest",
       "status": "passed",
-      "duration_s": 5.73426274600024,
+      "duration_s": 6.19108779499993,
       "detail": "exit=0",
       "log": "/root/ACE_RM26_CustomClient/tests/results/ctest.log"
     },
     {
       "name": "mock 协议自检",
       "status": "passed",
-      "duration_s": 0.11429369799952838,
+      "duration_s": 0.11461809700006143,
       "detail": "exit=0",
       "log": "/root/ACE_RM26_CustomClient/tests/results/mock_selftest.log"
     },
     {
       "name": "Python 工具测试",
       "status": "passed",
-      "duration_s": 4.072009318999335,
+      "duration_s": 4.3265703280000025,
       "detail": "exit=0",
       "log": "/root/ACE_RM26_CustomClient/tests/results/python_tools.log"
     },
     {
       "name": "启动冒烟",
       "status": "passed",
-      "duration_s": 0.929245835999609,
-      "detail": "已连接并收到全部订阅确认；UI 截图通过 mean=72.1 peak=255 colors=9591",
+      "duration_s": 0.8845223019999366,
+      "detail": "已连接并收到全部订阅确认；UI 截图通过 mean=70.9 peak=255 colors=9606",
       "log": "/root/ACE_RM26_CustomClient/tests/results/smoke_app.log"
     }
   ]

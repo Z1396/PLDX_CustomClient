@@ -17,6 +17,7 @@ std::atomic<double> g_convert_ms{0.0};
 std::atomic<double> g_upload_ms{0.0};
 std::atomic<double> g_ui_ms{0.0};
 std::atomic<double> g_frame_ms{0.0};
+std::atomic<double> g_packet_handle_ms{0.0};
 std::atomic<int> g_udp_queue{0};
 std::atomic<uint64_t> g_dropped{0};
 std::atomic<bool> g_visible{false};
@@ -68,6 +69,7 @@ void RecordConvert(const double milliseconds) { Blend(g_convert_ms, milliseconds
 void RecordUpload(const double milliseconds) { Blend(g_upload_ms, milliseconds); }
 void RecordUi(const double milliseconds) { Blend(g_ui_ms, milliseconds); }
 void RecordFrame(const double milliseconds) { Blend(g_frame_ms, milliseconds); }
+void RecordPacketHandle(const double milliseconds) { Blend(g_packet_handle_ms, milliseconds); }
 
 void RecordVideoSize(const int width, const int height) {
     g_video_width.store(width, std::memory_order_relaxed);
@@ -168,6 +170,10 @@ Metrics SnapshotAt(const std::chrono::steady_clock::time_point now) {
     m.bad_packets = CounterValue(Counter::BadPackets);
     m.frame_gaps = CounterValue(Counter::FrameGaps);
     m.queue_dropped_packets = CounterValue(Counter::QueueDroppedPackets);
+    m.pool_hits = CounterValue(Counter::PoolHits);
+    m.pool_misses = CounterValue(Counter::PoolMisses);
+    m.large_packet_allocations = CounterValue(Counter::LargePacketAllocations);
+    m.packet_handle_ms = g_packet_handle_ms.load(std::memory_order_relaxed);
     m.packet_rate_1s = g_packet_rate.Rate(now, 1.0);
     m.packet_rate_5s = g_packet_rate.Rate(now, 5.0);
     m.rx_fps_1s = g_complete_rate.Rate(now, 1.0);

@@ -40,6 +40,9 @@ enum class VideoCounter : std::uint8_t {
     DecoderResets,
     DisplayedFrames,
     QueueDroppedPackets,
+    PoolHits,
+    PoolMisses,
+    LargePacketAllocations,
     Count,
 };
 

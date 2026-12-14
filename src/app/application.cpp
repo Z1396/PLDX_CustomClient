@@ -11,6 +11,7 @@ extern "C" {  // FFmpeg 为 C 接口，需按 C 链接方式包含
 #include <readerwriterqueue.h>
 #include <messages.pb.h>
 #include <libyuv.h>  // YUV(NV12/I420)->RGBA 的 SIMD 加速转换
+#include <pthread.h>  // pthread_setname_np：给后台线程设置有意义的进程内名称
 // [/pch-split]
 #include "application.hpp"  // 本编译单元的主头文件(声明 ParseLaunchOptions / RunApplication)
 #include <expected>  // std::expected / std::unexpected（C++23）
@@ -431,6 +432,7 @@ public:  // 构造初始化各组件，之后由主循环调用 ProcessMessages 
                 config.codec_mode = options.video_codec_mode;
                 config.use_builtin_hevc_param_sets = options.hevc_param_sets;
                 config.hevc_param_sets_file = options.hevc_param_sets_file;
+                config.software_threads = options.video_threads;
                 return config;
             }(), [this]() { ClearVideoFrameQueue(); }),
 
@@ -448,14 +450,20 @@ public:  // 构造初始化各组件，之后由主循环调用 ProcessMessages 
 
             // IO 线程：运行 Asio 事件循环，承接 MQTT 与串口的异步操作。
             io_thread_([this]() {  // 新线程入口：整个 IO 线程都跑在 io_context_.run() 里
-                SPDLOG_INFO("IO线程已启动");  // 标记后台线程就绪
+                (void)pthread_setname_np(pthread_self(), "robogo-io");  // 便于 top -H / perf 定位线程
+                char actual_name[16] = {};
+                pthread_getname_np(pthread_self(), actual_name, sizeof(actual_name));
+                SPDLOG_INFO("IO线程已启动 name={}", actual_name);  // 标记后台线程就绪
                 io_context_.run(); // 阻塞运行，直到 io_context_.stop()
                 SPDLOG_INFO("IO线程已退出");  // 说明 stop() 已生效，线程即将结束
             }),  // IO 线程 lambda 结束
 
             // 视频 IO 线程：独立运行 UDP 收包协程，隔离图传突发对 MQTT 的影响。
             video_io_thread_([this]() {
-                SPDLOG_INFO("视频IO线程已启动");
+                (void)pthread_setname_np(pthread_self(), "robogo-video-io");  // 线程名最长 15 字符
+                char actual_name[16] = {};
+                pthread_getname_np(pthread_self(), actual_name, sizeof(actual_name));
+                SPDLOG_INFO("视频IO线程已启动 name={}", actual_name);
                 video_io_context_.run();
                 SPDLOG_INFO("视频IO线程已退出");
             }),
@@ -771,6 +779,15 @@ LaunchOptions ParseLaunchOptions(const std::vector<std::string> &args) {  // 只
                 options.video_codec_mode = video::CodecMode::Hevc;
             }
             ++i;
+        } else if (args[i] == "--video-threads" && i + 1 < args.size()) { // --video-threads N：软解线程数
+            const int threads = ParseInteger<int>(args[i + 1]).value_or(0);
+            if (threads < 0 || threads > 16) {
+                SPDLOG_WARN("--video-threads={} 超出 0~16，回退自动", threads);
+                options.video_threads = 0;
+            } else {
+                options.video_threads = threads;
+            }
+            ++i;
         } else if (args[i] == "--hevc-param-sets" && i + 1 < args.size()) {
             options.hevc_param_sets_file = args[i + 1];
             options.hevc_param_sets = true;
@@ -839,10 +856,10 @@ int RunApplication(platform::PlatformBackend &platform_backend, const LaunchOpti
     }
 
     SPDLOG_INFO("解析启动参数 mqtt_server={} video_port={} invert_udp_video={} capture={} "
-                "video_codec={} hevc_param_sets={} hevc_param_sets_file={} radar_wire_format={}",
+                "video_codec={} video_threads={} hevc_param_sets={} hevc_param_sets_file={} radar_wire_format={}",
                 options.mqtt_server, options.video_port, options.invert_udp_video,
                 options.capture_mode, video::ToString(options.video_codec_mode),
-                options.hevc_param_sets,
+                options.video_threads, options.hevc_param_sets,
                 options.hevc_param_sets_file.empty() ? "(内嵌默认)" : options.hevc_param_sets_file,
                 RoboGo::protocol::ToString(options.radar_wire_format));
     SPDLOG_INFO("网络端点已解析 mqtt_host={} mqtt_port={} video_port={}",  // 解析后的端点

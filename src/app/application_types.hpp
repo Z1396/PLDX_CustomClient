@@ -64,6 +64,7 @@ struct LaunchOptions {  // 原始字符串参数与解析结果并存，便于�
     bool video_test = false; // 是否启用合成视频源(--video-test)：没有图传时可用来验证渲染/上传链路
     bool mqtt_subscribe_qos1 = true; // 下行订阅 QoS：true=QoS1(默认)，false=QoS0 回退(--mqtt-qos0)
     video::CodecMode video_codec_mode = video::CodecMode::Hevc; // --video-codec hevc|h264|jpeg|auto
+    int video_threads = 0; // --video-threads N：软解线程数，0=自动（核数一半，2~4）
     bool hevc_param_sets = true; // 是否注入内嵌/外部 HEVC VPS/SPS/PPS；--no-hevc-param-sets 关闭
     std::string hevc_param_sets_file; // --hevc-param-sets <Annex-B 文件>，空则使用内嵌 94B 兜底
     protocol::RadarWireFormat radar_wire_format = protocol::RadarWireFormat::Nested; // --radar-wire-format nested|flat

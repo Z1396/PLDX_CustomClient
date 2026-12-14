@@ -37,6 +37,7 @@ void VideoShardsManager::on_receive_shard(const uint8_t *data, const size_t size
         perf::AddVideoCounter(VideoCounter::BadPackets);
         return;
     }
+    const auto started_at = std::chrono::steady_clock::now();
     perf::AddVideoCounter(VideoCounter::Packets);
     perf::AddVideoCounter(VideoCounter::Bytes, size);
 
@@ -44,10 +45,16 @@ void VideoShardsManager::on_receive_shard(const uint8_t *data, const size_t size
     if (packet.data == nullptr) [[unlikely]] {
         perf::AddVideoCounter(VideoCounter::BadPackets);
         SPDLOG_ERROR("视频分片缓冲分配失败 bytes={}", size);
+        perf::RecordPacketHandle(std::chrono::duration<double, std::milli>(
+                                         std::chrono::steady_clock::now() - started_at)
+                                         .count());
         return;
     }
     std::memcpy(packet.data, data, size);
     packet_queue.emplace(packet);
+    perf::RecordPacketHandle(std::chrono::duration<double, std::milli>(
+                                     std::chrono::steady_clock::now() - started_at)
+                                     .count());
 }
 
 QueuedPacket VideoShardsManager::AcquirePacketBuffer(const size_t size) {
@@ -57,11 +64,13 @@ QueuedPacket VideoShardsManager::AcquirePacketBuffer(const size_t size) {
             if (!packet_pool.empty()) {
                 std::unique_ptr<uint8_t[]> block = std::move(packet_pool.back());
                 packet_pool.pop_back();
+                perf::AddVideoCounter(VideoCounter::PoolHits);
                 return QueuedPacket{block.release(), size, true};
             }
         }
         try {
             std::unique_ptr<uint8_t[]> block(new uint8_t[kPacketPoolBlockSize]);
+            perf::AddVideoCounter(VideoCounter::PoolMisses);
             return QueuedPacket{block.release(), size, true};
         } catch (const std::bad_alloc &) {
             return {};
@@ -69,6 +78,7 @@ QueuedPacket VideoShardsManager::AcquirePacketBuffer(const size_t size) {
     }
     try {
         std::unique_ptr<uint8_t[]> block(new uint8_t[size]);
+        perf::AddVideoCounter(VideoCounter::LargePacketAllocations);
         return QueuedPacket{block.release(), size, false};
     } catch (const std::bad_alloc &) {
         return {};

@@ -39,6 +39,10 @@ struct Metrics {
     uint64_t bad_packets = 0;
     uint64_t frame_gaps = 0;
     uint64_t queue_dropped_packets = 0;
+    uint64_t pool_hits = 0;                 // 分片缓冲池命中次数
+    uint64_t pool_misses = 0;               // 分片缓冲池为空、新建固定块的次数
+    uint64_t large_packet_allocations = 0;  // 超过固定块大小、走独立分配的次数
+    double packet_handle_ms = 0.0;          // 视频 IO 线程处理单个分片的平均耗时
     double packet_rate_1s = 0.0;
     double packet_rate_5s = 0.0;
     double rx_fps_1s = 0.0;      // 完整重组帧/秒
@@ -73,6 +77,7 @@ void RecordUi(double milliseconds);
 void RecordFrame(double milliseconds);
 void RecordVideoSize(int width, int height);
 void RecordQueues(int udp_queue_depth);
+void RecordPacketHandle(double milliseconds);
 void AddDroppedFrame();
 
 // 视频计数。热路径只做 relaxed 原子加；index 由枚举边界检查。
