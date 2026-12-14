@@ -7,18 +7,22 @@
 // - 连接状态以原子量 connection_state 暴露，供 UI 无锁查询。
 // 依赖：async_mqtt（MQTT 3.1.1 异步客户端）、Boost.Asio（协程执行器）、spdlog（日志）。
 // 注意：本文件只声明接口；topic 订阅列表、超时/重连常量与协程实现均位于 mqtt_client.cpp。
-#pragma once  // 头文件包含守卫：防止重复包含
+// 头文件包含守卫：防止重复包含
+#pragma once
 
-#include <pch.hpp>  // 预编译头(PCH)：集中包含常用标准库与第三方库(async_mqtt/Boost.Asio/spdlog 等)
+// 预编译头(PCH)：集中包含常用标准库与第三方库(async_mqtt/Boost.Asio/spdlog 等)
+#include <pch.hpp>
 // [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include <boost/asio.hpp>
 #include <async_mqtt/asio_bind/client_fwd.hpp>
 #include <async_mqtt/asio_bind/predefined_layer/mqtt.hpp>
 // [/pch-split]
 
-namespace RoboGo::io {  // 进入网络 IO 命名空间
+// 进入网络 IO 命名空间
+namespace RoboGo::io {
 
-struct RoundContext;  // [run-split] 单轮连接的共享状态，完整定义见 mqtt_client.cpp
+// [run-split] 单轮连接的共享状态，完整定义见 mqtt_client_internal.hpp
+struct RoundContext;
 
     /**
      * @brief RoboGo 与 RoboMaster 2027 赛事引擎之间的 MQTT 异步客户端封装。
@@ -28,19 +32,26 @@ struct RoundContext;  // [run-split] 单轮连接的共享状态，完整定义�
      * @note 参数：构造时传入 io_context（共用 IO 线程）、host/port（broker 地址）、on_receive_message（下行回调）。
      * @note 返回值：无（类类型）；运行状态通过 get_connection_state() 等原子接口读取。
      */
-    class MqttClient {  // 设计要点：所有网络 IO 都在 IO 线程的协程内完成，其它线程只通过原子量/互斥锁交接参数
-    public:  // 公开的类型与接口先声明，私有状态放在中间，最后是 run() 与 publish()
+    // 设计要点：所有网络 IO 都在 IO 线程的协程内完成，其它线程只通过原子量/互斥锁交接参数
+    class MqttClient {
+    // 公开的类型与接口先声明，私有状态放在中间，最后是 run() 与 publish()
+    public:
         /**
          * @brief 描述客户端与 broker 的连接生命周期状态，供 UI 与调用方无锁查询。
          * @note 思路：用 enum class 避免命名污染；状态机 Idle→Connecting→Connected，异常或参数变更→Failed，由 run() 协程与 set_* 接口原子地写、
          *        get_connection_state() 原子地读，读端无需加锁。
          * @note 取值：Idle=未配置/已停止；Connecting=正在建连或重连；Connected=已连接且完成订阅；Failed=出错待重连。
          */
-        enum class ConnectionState {  // 底层类型默认 int，刚好可被 std::atomic 无锁承载
-            Idle,       // 空闲：尚未设置 client_id，或已被置空，不尝试连接
-            Connecting, // 连接中：已设置 client_id，协程正在建立 TCP/MQTT 连接
-            Connected,  // 已连接：连接建立且已完成订阅，可正常收发消息
-            Failed,     // 连接失败：连接或订阅出错，等待下一次重试（自动重连）
+        // 底层类型默认 int，刚好可被 std::atomic 无锁承载
+        enum class ConnectionState {
+            // 空闲：尚未设置 client_id，或已被置空，不尝试连接
+            Idle,
+            // 连接中：已设置 client_id，协程正在建立 TCP/MQTT 连接
+            Connecting,
+            // 已连接：连接建立且已完成订阅，可正常收发消息
+            Connected,
+            // 连接失败：连接或订阅出错，等待下一次重试（自动重连）
+            Failed,
         };
 
         // 单条下行 topic 的订阅结果：SUBACK 返回码决定 granted_qos；-1 表示尚未收到确认。
@@ -53,32 +64,50 @@ struct RoundContext;  // [run-split] 单轮连接的共享状态，完整定义�
         // 重连诊断快照：供日志、协议调试页与现场排障读取。
         struct ReconnectStatus {
             std::uint32_t consecutive_failures = 0;
-            std::int64_t next_retry_ms = 0;   // 下一次重连的等待时长；0 表示未在等待
+            // 下一次重连的等待时长；0 表示未在等待
+            std::int64_t next_retry_ms = 0;
             std::string last_disconnect_reason;
         };
 
-    private:  // 以下成员只由本类方法(含 run 协程)访问，外部不可直接触碰
-        mutable std::mutex endpoint_mutex;  // 保护 host_ip / port 读写的互斥锁
-        std::string host_ip;  // 服务端 IP 地址
-        std::string port;  // 服务端端口号
-        std::atomic<std::uint64_t> endpoint_revision = 0;  // endpoint 修订号，每次改动 +1 供 run 循环检测是否变更
-        std::function<void(const std::string &topic, const std::string &payload)> on_receive_message;  // 下行消息回调，交给业务层解析
-        std::atomic<bool> is_running = true;  // 运行标志，stop() 置 false 以退出运行循环
-        mutable std::mutex client_id_mutex;  // 保护 client_id 读写的互斥锁
-        std::string client_id;  // MQTT 客户端 ID（裁判系统用以区分客户端）
-        std::atomic<bool> is_client_id_updated = true;  // client_id 是否被更新，用于连接前/中检测参数变化
-        std::atomic<ConnectionState> connection_state = ConnectionState::Idle;  // 当前连接状态（原子量，供外部无锁查询）
+    // 以下成员只由本类方法(含 run 协程)访问，外部不可直接触碰
+    private:
+        // 保护 host_ip / port 读写的互斥锁
+        mutable std::mutex endpoint_mutex;
+        // 服务端 IP 地址
+        std::string host_ip;
+        // 服务端端口号
+        std::string port;
+        // endpoint 修订号，每次改动 +1 供 run 循环检测是否变更
+        std::atomic<std::uint64_t> endpoint_revision = 0;
+        // 下行消息回调，交给业务层解析
+        std::function<void(const std::string &topic, const std::string &payload)> on_receive_message;
+        // 运行标志，stop() 置 false 以退出运行循环
+        std::atomic<bool> is_running = true;
+        // 保护 client_id 读写的互斥锁
+        mutable std::mutex client_id_mutex;
+        // MQTT 客户端 ID（裁判系统用以区分客户端）
+        std::string client_id;
+        // client_id 是否被更新，用于连接前/中检测参数变化
+        std::atomic<bool> is_client_id_updated = true;
+        // 当前连接状态（原子量，供外部无锁查询）
+        std::atomic<ConnectionState> connection_state = ConnectionState::Idle;
         // 用于管理当前活动的 client 对象
-        std::mutex client_mutex;  // 保护 active_client 读写的互斥锁
-        std::shared_ptr<async_mqtt::client<async_mqtt::protocol_version::v3_1_1, async_mqtt::protocol::mqtt>> active_client;  // 当前活动连接，空表示未连接
+        // 保护 active_client 读写的互斥锁
+        std::mutex client_mutex;
+        // 当前活动连接，空表示未连接
+        std::shared_ptr<async_mqtt::client<async_mqtt::protocol_version::v3_1_1, async_mqtt::protocol::mqtt>> active_client;
 
         // 下行订阅 QoS（true=QoS1）。构造后不再变化，IO 线程直接读取。
         const bool subscribe_qos1_ = true;
-        mutable std::mutex subscription_mutex;  // 保护 subscription_status_ / reconnect_status_
-        std::vector<TopicSubscription> subscription_status_;  // 最近一次 SUBACK 的逐 topic 结果
-        ReconnectStatus reconnect_status_;                    // 重连诊断快照
+        // 保护 subscription_status_ / reconnect_status_
+        mutable std::mutex subscription_mutex;
+        // 最近一次 SUBACK 的逐 topic 结果
+        std::vector<TopicSubscription> subscription_status_;
+        // 重连诊断快照
+        ReconnectStatus reconnect_status_;
 
-    public:  // ---- 生命周期与配置接口 ----
+    // ---- 生命周期与配置接口 ----
+    public:
         /**
          * @brief 构造 MQTT 客户端——记录服务端地址与收消息回调，并启动后台运行协程。
          * @note 思路：仅保存参数与回调，不立即连接；在 io_context 上 co_spawn 启动 run() 协程（detached），由 run() 自身根据 client_id 是否已设置决定是否发起连接。
@@ -87,11 +116,16 @@ struct RoundContext;  // [run-split] 单轮连接的共享状态，完整定义�
          * @note 返回值：无。
          * @note 说明：此处只保存参数不立即连接，需后续调用 set_client_id() 才会真正发起连接。
          */
-        explicit MqttClient(boost::asio::io_context &io_context,  // 共用 IO 上下文，run() 协程在此调度
-                            std::string host_ip,  // broker 地址(值传递后可 move 进成员)
-                            std::string port,  // broker 端口(字符串形式，交给 async_mqtt 解析)
-                            const std::function<void(const std::string &topic, const std::string &payload)> &on_receive_message,  // 下行报文回调
-                            bool subscribe_qos1 = true);  // 下行订阅 QoS：true=QoS1（默认），false=QoS0 回退
+        // 共用 IO 上下文，run() 协程在此调度
+        explicit MqttClient(boost::asio::io_context &io_context,
+                            // broker 地址(值传递后可 move 进成员)
+                            std::string host_ip,
+                            // broker 端口(字符串形式，交给 async_mqtt 解析)
+                            std::string port,
+                            // 下行报文回调
+                            const std::function<void(const std::string &topic, const std::string &payload)> &on_receive_message,
+                            // 下行订阅 QoS：true=QoS1（默认），false=QoS0 回退
+                            bool subscribe_qos1 = true);
 
         /**
          * @brief 动态更新服务端地址（host:port）。
@@ -99,14 +133,16 @@ struct RoundContext;  // [run-split] 单轮连接的共享状态，完整定义�
          *        从而触发或暂缓连接。参数 host_ip/port：新的 broker 地址；为空则被忽略不生效。
          * @note 返回值：无。
          */
-        void set_server_endpoint(std::string host_ip, std::string port);  // 线程安全：可从 UI 线程随时调用
+        // 线程安全：可从 UI 线程随时调用
+        void set_server_endpoint(std::string host_ip, std::string port);
 
         /**
          * @brief 获取当前服务端地址（线程安全副本）。
          * @note 思路：加锁拷贝 host_ip/port 后返回，避免调用方读到半更新状态。
          * @return std::pair<host, port> 的字符串副本。
          */
-        [[nodiscard]] std::pair<std::string, std::string> get_server_endpoint() const;  // nodiscard：返回值必须被使用，防止误当 setter 用
+        // nodiscard：返回值必须被使用，防止误当 setter 用
+        [[nodiscard]] std::pair<std::string, std::string> get_server_endpoint() const;
 
         /**
          * @brief 设置客户端 ID（裁判系统据此区分客户端）。
@@ -114,21 +150,24 @@ struct RoundContext;  // [run-split] 单轮连接的共享状态，完整定义�
          *        无需外部再触发。参数 client_id：新客户端 ID；空字符串表示回到 Idle 不连接。
          * @note 返回值：无。
          */
-        void set_client_id(std::string client_id);  // 线程安全：加锁写成员 + 原子写标志
+        // 线程安全：加锁写成员 + 原子写标志
+        void set_client_id(std::string client_id);
 
         /**
          * @brief 获取当前连接状态。
          * @note 思路：原子读取 connection_state，无需加锁，可安全在 UI 线程高频调用。
          * @return ConnectionState 枚举（Idle/Connecting/Connected/Failed）。
          */
-        [[nodiscard]] ConnectionState get_connection_state() const;  // 无锁读：单条原子 load，可在渲染循环里每帧调用
+        // 无锁读：单条原子 load，可在渲染循环里每帧调用
+        [[nodiscard]] ConnectionState get_connection_state() const;
 
         /**
          * @brief 获取当前客户端 ID（线程安全副本）。
          * @note 思路：加锁拷贝后返回，避免与 set_client_id / run() 并发读写竞争。
          * @return 当前 client_id 字符串副本（可能为空）。
          */
-        [[nodiscard]] std::string get_client_id() const;  // 返回副本而非引用，避免调用期间被后台协程改写
+        // 返回副本而非引用，避免调用期间被后台协程改写
+        [[nodiscard]] std::string get_client_id() const;
 
         /**
          * @brief 获取最近一次 SUBACK 的逐 topic 订阅结果（线程安全副本）。
@@ -149,9 +188,11 @@ struct RoundContext;  // [run-split] 单轮连接的共享状态，完整定义�
          *       里的 async_close 负责，最后兜底是 active_client 析构时释放 socket。
          * @note 返回值：无。
          */
-        void stop();  // 非阻塞：只置标志，实际关连由 run() 协程在下一检查点完成
+        // 非阻塞：只置标志，实际关连由 run() 协程在下一检查点完成
+        void stop();
 
-    private:  // 主循环属于内部实现，外部只能通过上面的配置接口间接驱动
+    // 主循环属于内部实现，外部只能通过上面的配置接口间接驱动
+    private:
         /**
          * @brief 连接/订阅/收消息的主协程循环（核心异步状态机）。
          * @note 思路：在 is_running 下反复循环——每次取 endpoint 快照，若地址/ID 变化或连接失败则重建 client 对象；依次完成 底层握手→connect→subscribe→recv
@@ -161,21 +202,26 @@ struct RoundContext;  // [run-split] 单轮连接的共享状态，完整定义�
          * @note 参数：无（使用类成员）。
          * @return awaitable<void>，由 co_spawn(detached) 驱动，正常随 stop() 退出。
          */
-        boost::asio::awaitable<void> run();  // 连接/订阅/收消息的主协程循环
+        // 连接/订阅/收消息的主协程循环
+        boost::asio::awaitable<void> run();
 
         // [run-split] 把原来近 300 行的循环体纯提取为三段，控制流语义完全不变：
         // ConnectOnce 内的 co_return 对应原来的 continue（跳过清理与退避）；
         // 只有走完整轮或落入 catch 时才会调用 CleanupAndBackoff。
-        boost::asio::awaitable<void> ConnectOnce(RoundContext &round);       // 一轮：快照→握手→连接→订阅→收包→断开
-        boost::asio::awaitable<void> ReceiveLoop(RoundContext &round);       // 内层收包循环
-        boost::asio::awaitable<void> CleanupAndBackoff(RoundContext &round); // 清理活动连接 + 出错时退避
+        // 一轮：快照→握手→连接→订阅→收包→断开
+        boost::asio::awaitable<void> ConnectOnce(RoundContext &round);
+        // 内层收包循环
+        boost::asio::awaitable<void> ReceiveLoop(RoundContext &round);
+        // 清理活动连接 + 出错时退避
+        boost::asio::awaitable<void> CleanupAndBackoff(RoundContext &round);
 
         // 判断 endpoint 是否在本轮快照之后被改动过（等价于原 run() 里的 is_endpoint_updated 闭包）。
         [[nodiscard]] bool EndpointChangedSince(const std::uint64_t snapshot) const noexcept {
             return endpoint_revision.load(std::memory_order_acquire) != snapshot;
         }
 
-    public:  // ---- 上行发送接口 ----
+    // ---- 上行发送接口 ----
+    public:
         /**
          * @brief 发布一条上行消息（topic + 负载）。
          * @note 思路：仅当状态为 Connected 才发送；取 active_client 共享指针副本，在其执行器上 detached 启动PublishMqttMessage 协程异步发送，
@@ -185,7 +231,8 @@ struct RoundContext;  // [run-split] 单轮连接的共享状态，完整定义�
          *        message：已序列化的 Protobuf 负载字节串。
          * @note 返回值：无。
          */
-        void publish(const std::string &topic, const std::string &message);  // 立即返回：真正发送在 IO 线程的协程里完成
+        // 立即返回：真正发送在 IO 线程的协程里完成
+        void publish(const std::string &topic, const std::string &message);
     };
 
 

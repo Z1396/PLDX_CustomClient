@@ -19,20 +19,30 @@ enum class MessageDirection {
 
 // 客户端侧集成状态。
 enum class ClientUsage {
-    SendEntry,        // 已实现发送入口（上行）。
-    DownlinkReceive,  // 已订阅并处理（下行）。
-    NotSubscribed,    // 下行消息，但客户端有意不订阅。
+    // 已实现发送入口（上行）。
+    SendEntry,
+    // 已订阅并处理（下行）。
+    DownlinkReceive,
+    // 下行消息，但客户端有意不订阅。
+    NotSubscribed,
 };
 
 // 单条消息元数据。
 struct MessageMetadata {
-    std::string_view topic;          // 与 proto/messages.proto 的 message 名一致
-    MessageDirection direction;      // 上行 / 下行
-    double hz;                       // 默认频率（Hz）；触发式无固定频率时为 0
-    double max_hz;                   // 最大频率（Hz）；无限制时为 0
-    bool triggered;                  // 是否触发式发送
-    std::string_view field_summary;  // 字段摘要（简短中文）
-    ClientUsage client_usage;        // 客户端侧是否已实现发送入口 / 仅下行接收
+    // 与 proto/messages.proto 的 message 名一致
+    std::string_view topic;
+    // 上行 / 下行
+    MessageDirection direction;
+    // 默认频率（Hz）；触发式无固定频率时为 0
+    double hz;
+    // 最大频率（Hz）；无限制时为 0
+    double max_hz;
+    // 是否触发式发送
+    bool triggered;
+    // 字段摘要（简短中文）
+    std::string_view field_summary;
+    // 客户端侧是否已实现发送入口 / 仅下行接收
+    ClientUsage client_usage;
 };
 
 // 元数据总条数（编译期契约：9 上行 + 23 下行）。

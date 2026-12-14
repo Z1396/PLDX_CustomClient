@@ -20,15 +20,21 @@ namespace rm2027 {
 struct VideoFrame {
     int width = 0;
     int height = 0;
-    std::uint64_t sequence = 0;          // 从 1 开始递增
-    std::vector<std::uint8_t> rgba;      // width * height * 4
+    // 从 1 开始递增
+    std::uint64_t sequence = 0;
+    // width * height * 4
+    std::vector<std::uint8_t> rgba;
 };
 
 struct VideoReceiverOptions {
-    std::string bind_address = "0.0.0.0";  // UDP 监听地址
-    std::uint16_t port = 3334;             // 图传端口
-    std::string codec = "hevc";            // hevc | h264 | jpeg | auto
-    std::string hevc_param_sets_file;      // 非空时替代内嵌参数集
+    // UDP 监听地址
+    std::string bind_address = "0.0.0.0";
+    // 图传端口
+    std::uint16_t port = 3334;
+    // hevc | h264 | jpeg | auto
+    std::string codec = "hevc";
+    // 非空时替代内嵌参数集
+    std::string hevc_param_sets_file;
     bool use_builtin_hevc_param_sets = true;
 };
 

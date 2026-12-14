@@ -44,7 +44,8 @@ double SlidingRate::Rate(const TimePoint now, const double window_seconds) const
 
     const auto &first = samples_[baseline];
     const auto &last = samples_[newest];
-    if (last.total < first.total) return 0.0;  // 计数器重置不产生负速率。
+    // 计数器重置不产生负速率。
+    if (last.total < first.total) return 0.0;
     const double elapsed = std::chrono::duration<double>(last.at - first.at).count();
     if (elapsed <= 1e-6) return 0.0;
     return static_cast<double>(last.total - first.total) / elapsed;

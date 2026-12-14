@@ -13,10 +13,14 @@ namespace RoboGo::app {
 
 // 解析失败的具体原因：用于日志与单测，避免「一个 nullopt 什么都说不清」。
 enum class IntegerParseError {
-    Empty,               // 输入为空
-    InvalidCharacter,    // 开头不是合法十进制数字
-    OutOfRange,          // 超出目标类型（或 long long）的表示范围
-    TrailingCharacters,  // 数字之后还有多余字符（比 std::stoi 更严格）
+    // 输入为空
+    Empty,
+    // 开头不是合法十进制数字
+    InvalidCharacter,
+    // 超出目标类型（或 long long）的表示范围
+    OutOfRange,
+    // 数字之后还有多余字符（比 std::stoi 更严格）
+    TrailingCharacters,
 };
 
 [[nodiscard]] inline constexpr const char *ToString(const IntegerParseError error) noexcept {
@@ -47,7 +51,8 @@ template <typename T>
     long long value = 0;
     const char *const first = text.data();
     const char *const last = first + text.size();
-    const auto [ptr, ec] = std::from_chars(first, last, value);  // 默认 base 10，不跳前导空白
+    // 默认 base 10，不跳前导空白
+    const auto [ptr, ec] = std::from_chars(first, last, value);
     if (ec == std::errc::invalid_argument) {
         return std::unexpected(IntegerParseError::InvalidCharacter);
     }

@@ -34,7 +34,8 @@ bool VulkanTextureManagerImpl::CreatePersistentUploadResources(LinuxVideoTexture
                                           VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                                           VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     texture.staging_needs_flush = false;
-    if (memory_type == static_cast<uint32_t>(-1)) {  // 没有 coherent 类型时退回普通 host visible
+    // 没有 coherent 类型时退回普通 host visible
+    if (memory_type == static_cast<uint32_t>(-1)) {
         memory_type = FindMemoryType(requirements.memoryTypeBits,
                                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
         texture.staging_needs_flush = true;
@@ -143,7 +144,8 @@ bool VulkanTextureManagerImpl::UploadDynamicTexture(LinuxDynamicTextureSet &text
         if (!WaitTimelineValue(texture.upload_value)) {
             return false;
         }
-    } else if (texture.upload_pending) {  // 回退路径：等待上一次上传围栏
+    // 回退路径：等待上一次上传围栏
+    } else if (texture.upload_pending) {
         vkWaitForFences(device_, 1, &texture.upload_fence, VK_TRUE, UINT64_MAX);
         texture.upload_pending = false;
     }
@@ -261,13 +263,19 @@ bool VulkanTextureManagerImpl::UploadDynamicTexture(LinuxDynamicTextureSet &text
  * @note 思路：遍历 textures 数组逐个调用 DestroyVulkanTexture，并把环尺寸/索引复位。
  */
 void VulkanTextureManagerImpl::DestroyDynamicTextureSet(LinuxDynamicTextureSet &texture_set) {
-    for (auto &texture: texture_set.textures) {  // 遍历集合中的全部纹理
-        DestroyVulkanTexture(texture);  // 销毁集合中的每张纹理
+    // 遍历集合中的全部纹理
+    for (auto &texture: texture_set.textures) {
+        // 销毁集合中的每张纹理
+        DestroyVulkanTexture(texture);
     }
-    texture_set.width = 0;  // 复位环宽度
-    texture_set.height = 0;  // 复位环高度
-    texture_set.current_index = 0;  // 复位当前显示槽
-    texture_set.next_index = 1;  // 复位下一写入槽
+    // 复位环宽度
+    texture_set.width = 0;
+    // 复位环高度
+    texture_set.height = 0;
+    // 复位当前显示槽
+    texture_set.current_index = 0;
+    // 复位下一写入槽
+    texture_set.next_index = 1;
 }
 
 bool VulkanTextureManagerImpl::UploadVideoFrame(const app::VideoFrame &frame) {

@@ -7,8 +7,10 @@
 #include <messages.pb.h>
 // [/pch-split]
 #include "app/custom_control_publisher.hpp"
-#include "custom_control_payload.hpp"  // BuildCustomControlPayload / 槽位与偏移常量
-#include "io/command_sender.hpp"      // 统一校验/发布出口，禁止绕过协议约束
+// BuildCustomControlPayload / 槽位与偏移常量
+#include "custom_control_payload.hpp"
+// 统一校验/发布出口，禁止绕过协议约束
+#include "io/command_sender.hpp"
 #include "logging/logging.hpp"
 /**
  * @brief 按需下发 CustomControl 自定义控制包（敌方血量透传包）
@@ -44,12 +46,14 @@ void PublishCustomControlIfDue(State &state, RoboGo::io::MqttClient &mqtt_client
     // 1. 每方至少4个数据（2027标准最低要求）
     // 2. 总长度必须等于两半之和（防止奇数长度畸形包）
     if (half_robot_health_size < 4 || robot_health_size < half_robot_health_size * 2) {
-        return;  // 数据残缺，直接放弃本次下发，防止数组越界
+        // 数据残缺，直接放弃本次下发，防止数组越界
+        return;
     }
 
     // 目标输出数组：敌方血量，固定槽位，给到 BuildCustomControlPayload 组装载荷
     // kCustomControlRobotCount：包定义里支持的机器人数量（2027 是 5 个槽：重装、保留位、步兵3、步兵4、哨兵）
-    std::array<uint16_t, kCustomControlRobotCount> enemy_health{}; // 零初始化，默认全部填0
+    // 零初始化，默认全部填0
+    std::array<uint16_t, kCustomControlRobotCount> enemy_health{};
 
     if (half_robot_health_size == 4) {
         // ====================== 2027 新版协议分支 ======================
@@ -69,7 +73,8 @@ void PublishCustomControlIfDue(State &state, RoboGo::io::MqttClient &mqtt_client
             // 映射到输出数组对应的槽位
             enemy_health[kEnemySlotFromIndex[k]] = hp;
         }
-        enemy_health[1] = 0;  // 工程槽位在2027协议里已经不存在，该槽位保留，固定填0，等待下位机确认定义
+        // 工程槽位在2027协议里已经不存在，该槽位保留，固定填0，等待下位机确认定义
+        enemy_health[1] = 0;
     } else if (robot_health_size >= half_robot_health_size + static_cast<int>(kCustomControlRobotCount)) {
         // ====================== 旧协议容错分支 ======================
         // 旧协议每方≥5台机器人，直接按顺序依次取敌方5台血量，一一对应填入enemy_health
@@ -106,10 +111,13 @@ void PublishCustomControlIfDue(State &state, RoboGo::io::MqttClient &mqtt_client
     // ====================== 日志防抖逻辑（重点，避免日志洪水） ======================
     // 需求：只有载荷【业务内容真正变化】才打印INFO日志；
     // 注意：计数器每包都会+1，属于变化但是无业务意义，对比的时候跳过计数器偏移位置
-    static std::vector<uint8_t> last_logged_payload; // 静态变量，保存上一次打印的载荷
-    static uint64_t unchanged_skips = 0;             // 连续无变化跳过的包计数
+    // 静态变量，保存上一次打印的载荷
+    static std::vector<uint8_t> last_logged_payload;
+    // 连续无变化跳过的包计数
+    static uint64_t unchanged_skips = 0;
 
-    bool payload_changed = last_logged_payload.size() != data.size(); // 载荷长度变了直接判定为变更（协议改动）
+    // 载荷长度变了直接判定为变更（协议改动）
+    bool payload_changed = last_logged_payload.size() != data.size();
     if (!payload_changed) {
         // 长度相同，逐字节对比
         for (std::size_t index = 0; index < data.size(); ++index) {

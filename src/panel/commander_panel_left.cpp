@@ -4,9 +4,11 @@
 #include "commander_panel_layout.hpp"
 
 #include "imgui.h"
-#include "app/team_util.hpp"   // WeAreRed
+// WeAreRed
+#include "app/team_util.hpp"
 #include "ui/hud_primitives.hpp"
-#include "ui/video_uv.hpp"     // 图传 180° 方向修正（UV 翻转）
+// 图传 180° 方向修正（UV 翻转）
+#include "ui/video_uv.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -85,7 +87,8 @@ void DrawVideoPreview(ImTextureRef texture, const ImVec2 &texture_size, bool rea
             uv0.y = (1.0f - visible) * 0.5f;
             uv1.y = 1.0f - uv0.y;
         }
-        RoboGo::ui::FlipUv180(inverted, uv0, uv1);  // 先裁切再整体翻转，方向与主画面一致
+        // 先裁切再整体翻转，方向与主画面一致
+        RoboGo::ui::FlipUv180(inverted, uv0, uv1);
         dl->AddImage(texture, p, q, uv0, uv1);
     } else {
         const float arm = 18.0f * s;
@@ -167,7 +170,8 @@ float DrawBuildings(ImDrawList *dl, const ImVec2 p, const float width,
                                    : bx + w + 6.0f * s;
             SoftBadge(dl, ImVec2(extra_x, y + 5.0f * s), info.extra, c.green, c, s);
         }
-        break;   // 只展示基地的阵地状态，避免两行徽标拥挤
+        // 只展示基地的阵地状态，避免两行徽标拥挤
+        break;
     }
     return y + 25.0f * s;
 }

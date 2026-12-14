@@ -1,11 +1,17 @@
-#pragma once  // 头文件包含守卫
+// 头文件包含守卫
+#pragma once
 
-#include <pch.hpp>              // 预编译头：集中包含标准库与第三方头
-#include "main_window.hpp"      // State 完整定义（robot_static_status / radar_info_to_client）
-#include "app/robot_registry.hpp"  // kRadarRobotIds* 雷达槽位常量
-#include <vector>             // std::vector：雷达 robot_id 列表
+// 预编译头：集中包含标准库与第三方头
+#include <pch.hpp>
+// State 完整定义（robot_static_status / radar_info_to_client）
+#include "main_window.hpp"
+// kRadarRobotIds* 雷达槽位常量
+#include "app/robot_registry.hpp"
+// std::vector：雷达 robot_id 列表
+#include <vector>
 
-namespace RoboGo::app::team_util {  // 团队/阵营相关的共享工具，消除各面板重复实现
+// 团队/阵营相关的共享工具，消除各面板重复实现
+namespace RoboGo::app::team_util {
 
 /**
  * @brief 判断一个 robot_id 属于哪一方：< 100 为红方，>= 100 为蓝方。 协议里蓝方编号统一是红方 +100，全仓所有阵营判断都应走这里，避免各处手写 "< 100" 造成口径漂移。

@@ -7,6 +7,36 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_COLOR_DIAGNOSTICS ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# ---------------------------------------------------------------------------
+# 编译/链接加速（可选，未安装对应工具时自动跳过）：
+# · ccache —— 缓存每个 TU 的目标文件；改一个文件只重编它，清理重建/切分支命中率高。
+#   注意：项目使用 PCH，ccache 需要 sloppiness=pch_defines,time_macros 才能命中；
+#   tools/setup_ubuntu.sh 会自动写入该配置。
+# · mold   —— 并行链接器；本项目要链入静态 protobuf/Boost，ld 链接偏慢。
+# 关闭：-DROBOGO_USE_CCACHE=OFF / -DROBOGO_USE_MOLD=OFF。
+# ---------------------------------------------------------------------------
+option(ROBOGO_USE_CCACHE "用 ccache 缓存编译结果（若已安装）" ON)
+if(ROBOGO_USE_CCACHE)
+    find_program(ROBOGO_CCACHE_PROGRAM ccache)
+    if(ROBOGO_CCACHE_PROGRAM AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
+        set(CMAKE_CXX_COMPILER_LAUNCHER "${ROBOGO_CCACHE_PROGRAM}" CACHE STRING "C++ 编译器启动器" FORCE)
+        set(CMAKE_C_COMPILER_LAUNCHER "${ROBOGO_CCACHE_PROGRAM}" CACHE STRING "C 编译器启动器" FORCE)
+        message(STATUS "编译加速：ccache = ${ROBOGO_CCACHE_PROGRAM}")
+    endif()
+endif()
+
+option(ROBOGO_USE_MOLD "用 mold 作为链接器（若已安装）" ON)
+if(ROBOGO_USE_MOLD)
+    find_program(ROBOGO_MOLD_PROGRAM mold)
+    if(ROBOGO_MOLD_PROGRAM)
+        # 用 CMAKE_*_LINKER_FLAGS 而不是 add_link_options：后者要 CMake 3.13。
+        set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -fuse-ld=mold")
+        set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -fuse-ld=mold")
+        set(CMAKE_MODULE_LINKER_FLAGS "${CMAKE_MODULE_LINKER_FLAGS} -fuse-ld=mold")
+        message(STATUS "链接加速：mold")
+    endif()
+endif()
+
 # third party
 include(FetchContent)
 
@@ -25,7 +55,8 @@ foreach(i RANGE 0 ${dep_last})
     endif()
 endforeach()
 
-set(CMAKE_SKIP_INSTALL_RULES ON) # we can't use an option to skip async_mqtt install rules, which is failed because some boost targets are not export
+# we can't use an option to skip async_mqtt install rules, which is failed because some boost targets are not export
+set(CMAKE_SKIP_INSTALL_RULES ON)
 set(BOOST_ENABLE_COMPATIBILITY_TARGETS ON)
 set(ASYNC_MQTT_USE_STATIC_BOOST ON)
 set(ASYNC_MQTT_BUILD_LIB ON)
@@ -52,7 +83,8 @@ FetchContent_Declare(
 FetchContent_Declare(
     abseil-cpp
     GIT_REPOSITORY https://github.com/abseil/abseil-cpp.git
-    GIT_TAG fe126c727b925b7c3b2742f6f54690973216952b # May 29, 2026
+    # May 29, 2026
+    GIT_TAG fe126c727b925b7c3b2742f6f54690973216952b
     SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/3rdparty_downloads/abseil-cpp"
 )
 FetchContent_Declare(
@@ -80,7 +112,8 @@ FetchContent_Declare(
 FetchContent_Declare(
     readerwriterqueue
     GIT_REPOSITORY https://github.com/cameron314/readerwriterqueue.git
-    GIT_TAG 131af2c479c6ba36142ee9805e9f60fc4adfa22c # Mar 29, 2026
+    # Mar 29, 2026
+    GIT_TAG 131af2c479c6ba36142ee9805e9f60fc4adfa22c
     SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/3rdparty_downloads/readerwriterqueue"
 )
 FetchContent_Declare(
@@ -93,7 +126,8 @@ FetchContent_Declare(
 FetchContent_Declare(
     stb_src
     GIT_REPOSITORY https://github.com/nothings/stb.git
-    GIT_TAG 31c1ad37456438565541f4919958214b6e762fb4 # Apr 16, 2026
+    # Apr 16, 2026
+    GIT_TAG 31c1ad37456438565541f4919958214b6e762fb4
     SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/3rdparty_downloads/stb"
 )
 FetchContent_Declare(
@@ -112,7 +146,7 @@ add_library(imgui STATIC
     ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty_downloads/imgui/imgui_draw.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty_downloads/imgui/imgui_widgets.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty_downloads/imgui/imgui_tables.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty_downloads/imgui/imgui_demo.cpp
+    # imgui_demo.cpp 未被使用（没有 ShowDemoWindow），不编入以缩短构建。
     ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty_downloads/imgui/misc/cpp/imgui_stdlib.cpp
 )
 target_compile_definitions(imgui PUBLIC
@@ -198,7 +232,8 @@ endfunction()
 
 set(EMBEDDED_RESOURCE_SOURCES "")
 add_embedded_resource("resources/map.png" "embedded_map_png")
-add_embedded_resource("resources/map_terrain.png" "embedded_map_terrain_png")  # 地形分层叠加层（由 2027 高度掩膜生成，带 alpha）
+# 地形分层叠加层（由 2027 高度掩膜生成，带 alpha）
+add_embedded_resource("resources/map_terrain.png" "embedded_map_terrain_png")
 add_embedded_resource("resources/zcool.ttf" "embedded_zcool_font")
 add_embedded_resource("proto/messages.proto" "embedded_messages_proto")
 add_embedded_resource("resources/hevc_param_sets_2026.h265" "embedded_hevc_param_sets_2026")
@@ -207,16 +242,21 @@ add_embedded_resource("resources/hevc_param_sets_2026.h265" "embedded_hevc_param
 add_executable(RoboGo
     src/main.cpp
     src/app/application.cpp
+    src/app/background_services.cpp
     src/app/config.cpp
     src/app/custom_control_publisher.cpp
+    src/app/launch_options.cpp
     src/app/robot_registry.cpp
     src/app/perf_stats.cpp
+    src/app/serial_bridge.cpp
+    src/app/video_frame_converter.cpp
     src/app/imgui_setup.cpp
     src/custom_control_payload.cpp
     src/protocol/outgoing_validator.cpp
     src/protocol/radar_wire.cpp
     src/protocol/message_metadata.cpp
     src/main_window.cpp
+    src/main_window_overlays.cpp
     src/mqtt/event_formatter.cpp
     src/mqtt/event_dedup.cpp
     src/mqtt/handlers_match.cpp
@@ -225,6 +265,7 @@ add_executable(RoboGo
     src/mqtt/mqtt_router.cpp
     src/mqtt/protocol_stats.cpp
     src/keyboard_mouse_state_manager.cpp
+    src/keyboard_mouse_publisher.cpp
     src/panel/bottom_panel.cpp
     src/panel/buff_panel.cpp
     src/panel/commander_panel.cpp
@@ -237,6 +278,7 @@ add_executable(RoboGo
     src/panel/commander_panel_tabs.cpp
     src/panel/crosshair.cpp
     src/panel/header_panel.cpp
+    src/panel/header_panel_banners.cpp
     src/panel/log_panel.cpp
     src/panel/mini_map.cpp
     src/panel/panel_layout.cpp
@@ -244,10 +286,17 @@ add_executable(RoboGo
     src/panel/protocol_panel.cpp
     src/panel/robot_status_panel.cpp
     src/panel/start_panel.cpp
+    src/panel/start_panel_assembly_panel.cpp
+    src/panel/start_panel_common.cpp
+    src/panel/start_panel_rows.cpp
+    src/panel/start_panel_sections.cpp
     src/panel/start_panel_assembly.cpp
     src/panel/start_panel_login.cpp
+    src/panel/start_panel_login_state.cpp
     src/logging/logging.cpp
+    src/logging/network_capture.cpp
     src/io/mqtt_client.cpp
+    src/io/mqtt_client_session.cpp
     src/io/command_actions.cpp
     src/io/command_service.cpp
     src/io/serial_controller.cpp
@@ -259,6 +308,10 @@ add_executable(RoboGo
     src/video/video_shards_manager.cpp
     src/video/video_stream_manager.cpp
     src/platform/linux_platform_backend.cpp
+    src/platform/linux_platform_backend_init.cpp
+    src/platform/linux_platform_backend_vulkan.cpp
+    src/platform/linux_platform_backend_vulkan_setup.cpp
+    src/platform/linux_platform_backend_frame.cpp
     src/platform/vulkan_texture.cpp
     src/platform/vulkan_texture_static.cpp
     src/platform/vulkan_texture_video.cpp
@@ -382,6 +435,7 @@ add_executable(VideoReceiverTests
     src/video/video_stats.cpp
     src/app/perf_stats.cpp
     src/logging/logging.cpp
+    src/logging/network_capture.cpp
     ${EMBEDDED_RESOURCE_SOURCES}
 )
 target_include_directories(VideoReceiverTests PRIVATE include gen src ${GENERATED_RESOURCE_DIR})
@@ -463,4 +517,20 @@ add_test(NAME p0_features COMMAND P0FeatureTests)
 # 独立通信 SDK（Task15/16）：静态 C++ 库 + C ABI 共享库，不改变主程序链接关系。
 # ---------------------------------------------------------------------------
 add_subdirectory(sdk)
+
+# ---------------------------------------------------------------------------
+# clangd：CMake 导出的 compile_commands.json 有 800+ 条记录——同一个 src 文件被
+# RoboGo/SDK/测试重复编译，还夹着 protobuf/boost 等第三方 TU。clangd 会把这些
+# 全部索引，跨文件跳转因此很慢。构建时生成一份去重后的一方源码数据库（约 70 条）。
+# ---------------------------------------------------------------------------
+find_program(ROBOGO_PYTHON3 NAMES python3)
+if(ROBOGO_PYTHON3)
+    add_custom_target(clangd_db
+        COMMAND "${ROBOGO_PYTHON3}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_clangd_db.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}"
+                "${CMAKE_BINARY_DIR}/compile_commands.json"
+                "${CMAKE_BINARY_DIR}/clangd"
+        VERBATIM)
+    add_dependencies(RoboGo clangd_db)
+endif()
 

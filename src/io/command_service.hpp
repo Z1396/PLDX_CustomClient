@@ -27,26 +27,39 @@
 namespace RoboGo::io {
 
 enum class CommandClass {
-    Control,  // 连续控制量（预留；高频路径目前仍走 PublishCommand）
-    Action,   // 普通赛事指令
-    Critical, // 发射/确认装配等危险动作，必须显式 confirmed
+    // 连续控制量（预留；高频路径目前仍走 PublishCommand）
+    Control,
+    // 普通赛事指令
+    Action,
+    // 发射/确认装配等危险动作，必须显式 confirmed
+    Critical,
 };
 
 enum class CommandStatus {
-    Rejected,  // 未通过预检/校验/限频/幂等
-    Submitted, // 已交给发布回调，不代表对端收到
-    Acked,     // 收到协议回执且成功
-    Failed,    // 收到协议回执且失败
-    Timeout,   // 期待回执但超时
+    // 未通过预检/校验/限频/幂等
+    Rejected,
+    // 已交给发布回调，不代表对端收到
+    Submitted,
+    // 收到协议回执且成功
+    Acked,
+    // 收到协议回执且失败
+    Failed,
+    // 期待回执但超时
+    Timeout,
 };
 
 struct CommandOptions {
     CommandClass command_class = CommandClass::Action;
-    std::string label;                       // 审计用可读名称，空则使用 topic
-    bool expects_ack = false;                // 是否等待 Acknowledge
-    std::optional<std::uint32_t> protocol_command_id; // 与回执中的 command_id 对应
-    bool confirmed = false;                  // Critical 必须为 true，表示 UI 已二次确认
-    bool track = true;                       // false 时不写审计记录（高频路径预留）
+    // 审计用可读名称，空则使用 topic
+    std::string label;
+    // 是否等待 Acknowledge
+    bool expects_ack = false;
+    // 与回执中的 command_id 对应
+    std::optional<std::uint32_t> protocol_command_id;
+    // Critical 必须为 true，表示 UI 已二次确认
+    bool confirmed = false;
+    // false 时不写审计记录（高频路径预留）
+    bool track = true;
 };
 
 struct CommandResult {

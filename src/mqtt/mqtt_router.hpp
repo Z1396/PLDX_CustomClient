@@ -6,9 +6,12 @@
 #include <google/protobuf/message.h>
 #include <messages.pb.h>
 // [/pch-split]
-#include "main_window.hpp"  // State 完整定义（各处理函数写入的目标）
-#include "mqtt/protocol_stats.hpp"  // 解析失败计数（协议调试页）
-#include "state/timed_state.hpp"  // 解析成功后的数据时效标记
+// State 完整定义（各处理函数写入的目标）
+#include "main_window.hpp"
+// 解析失败计数（协议调试页）
+#include "mqtt/protocol_stats.hpp"
+// 解析成功后的数据时效标记
+#include "state/timed_state.hpp"
 namespace RoboGo::mqtt {
 
 namespace detail {
@@ -25,8 +28,10 @@ using MessageHandler = void (*)(State &state, std::string_view topic, const std:
 
 // 分发表条目。整张表必须按 topic 字典序排列，二分查找依赖该前提（有 static_assert 兜底）。
 struct TopicEntry {
-    std::string_view topic;   // 话题名，与裁判系统协议里的消息类型一致（如 "GameStatus"）
-    MessageHandler handle;    // 该话题的处理函数
+    // 话题名，与裁判系统协议里的消息类型一致（如 "GameStatus"）
+    std::string_view topic;
+    // 该话题的处理函数
+    MessageHandler handle;
 };
 
 // 反序列化 payload 到 message，并统一输出成功/失败日志。

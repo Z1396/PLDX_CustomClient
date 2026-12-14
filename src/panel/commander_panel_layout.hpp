@@ -24,9 +24,12 @@ inline constexpr float kTopH = 48.0f;
 inline constexpr float kColTop = 82.0f;
 inline constexpr float kColBottom = 24.0f;
 // 侧栏宽度按视口宽度自适应：大屏放宽以吃掉中栏两侧的空带，小屏保底不挤占中栏。
-inline constexpr float kSideRatio = 0.20f;   // 侧栏目标宽度 = 视口宽 × 该比例
-inline constexpr float kSideMinW = 260.0f;   // 保底：再窄指令按钮 / 链路卡会挤
-inline constexpr float kSideMaxW = 400.0f;   // 上限：再宽就是浪费
+// 侧栏目标宽度 = 视口宽 × 该比例
+inline constexpr float kSideRatio = 0.20f;
+// 保底：再窄指令按钮 / 链路卡会挤
+inline constexpr float kSideMinW = 260.0f;
+// 上限：再宽就是浪费
+inline constexpr float kSideMaxW = 400.0f;
 inline constexpr float kColGap = 12.0f;
 inline constexpr float kSectH = 26.0f;
 inline constexpr float kUnitH = 52.0f;

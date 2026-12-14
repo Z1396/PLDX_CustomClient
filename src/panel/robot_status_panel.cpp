@@ -26,7 +26,8 @@
 #include <string>
 
 #include "app/robot_registry.hpp"
-#include "app/team_util.hpp"   // WeAreRed：本车卡按当前阵营取红/蓝
+// WeAreRed：本车卡按当前阵营取红/蓝
+#include "app/team_util.hpp"
 #include "ui/format_utils.hpp"
 #include "ui/hud_primitives.hpp"
 #include "ui/theme.hpp"

@@ -5,7 +5,8 @@
 #include "start_panel_internal.hpp"
 
 #include "imgui.h"
-#include "imgui_internal.h"  // ImGui::GetScale（DPI 缩放）
+// ImGui::GetScale（DPI 缩放）
+#include "imgui_internal.h"
 #include "app/number_parser.hpp"
 #include "io/command_actions.hpp"
 #include "keyboard_mouse_state_manager.hpp"
@@ -26,9 +27,12 @@ namespace {
 
 // 装配浮层的展示参数（全部由 ShowAssemblyOverlay 从 State 里读出来）。
 struct AssemblyView {
-    uint32_t core_basic_state = 0;  // 0 未知 / 1 初始位 / 2 运动中 / 3 已到位
-    uint32_t max_difficulty = 0;    // 服务器给出的最高可选难度
-    uint32_t remain_seconds = 0;    // 四级装配期间才有意义
+    // 0 未知 / 1 初始位 / 2 运动中 / 3 已到位
+    uint32_t core_basic_state = 0;
+    // 服务器给出的最高可选难度
+    uint32_t max_difficulty = 0;
+    // 四级装配期间才有意义
+    uint32_t remain_seconds = 0;
     bool core_idle = false;
     bool core_ready = false;
     bool core_in_progress = false;
@@ -38,9 +42,11 @@ struct AssemblyView {
 
 // F1 开关浮层；展开时数字键 1~4 选难度（输入框里打字时不抢键）。
 void HandleAssemblyHotkeys(const ImGuiIO &io, bool &overlay_open, int &selected_difficulty) {
-    if (ImGui::IsKeyPressed(ImGuiKey_F1, false) && !io.WantTextInput) {  // 不吃长按重复
+    // 不吃长按重复
+    if (ImGui::IsKeyPressed(ImGuiKey_F1, false) && !io.WantTextInput) {
         overlay_open = !overlay_open;
-        if (overlay_open && selected_difficulty <= 0) {  // 首次打开时从开局面板带入难度
+        // 首次打开时从开局面板带入难度
+        if (overlay_open && selected_difficulty <= 0) {
             AssemblyPanelState &panel_state = GetAssemblyPanelState();
             selected_difficulty = std::clamp(
                     RoboGo::app::ParseInteger<int>(panel_state.difficulty_str).value_or(1), 1, 4);
@@ -53,7 +59,8 @@ void HandleAssemblyHotkeys(const ImGuiIO &io, bool &overlay_open, int &selected_
         if (ImGui::IsKeyPressed(static_cast<ImGuiKey>(ImGuiKey_1 + (digit - 1)), false)) {
             selected_difficulty = digit;
             AssemblyPanelState &panel_state = GetAssemblyPanelState();
-            panel_state.difficulty_str = std::to_string(digit);  // 两边保持一致
+            // 两边保持一致
+            panel_state.difficulty_str = std::to_string(digit);
         }
     }
 }
@@ -71,10 +78,12 @@ void HandleAssemblyCommands(const AssemblyView &view) {
 
     const auto send_allowed = [now_send](uint32_t operation, uint32_t difficulty) {
         if (operation != last_sent_operation || difficulty != last_sent_difficulty) {
-            return true;  // 内容不同：立即放行
+            // 内容不同：立即放行
+            return true;
         }
         if (last_assembly_send_time.time_since_epoch().count() == 0) {
-            return true;  // 从未发过
+            // 从未发过
+            return true;
         }
         return now_send - last_assembly_send_time >= std::chrono::seconds(1);
     };
@@ -89,10 +98,12 @@ void HandleAssemblyCommands(const AssemblyView &view) {
     if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) && !ImGui::GetIO().WantTextInput) {
         const auto difficulty_value = static_cast<uint32_t>(view.selected_difficulty);
         if (view.core_idle && view.difficulty_in_range && send_allowed(0, difficulty_value)) {
-            RoboGo::io::CommandActions::Default().Assembly(difficulty_value, 0);  // operation 0 = 开始兑换
+            // operation 0 = 开始兑换
+            RoboGo::io::CommandActions::Default().Assembly(difficulty_value, 0);
             mark_sent(0, difficulty_value);
         } else if (view.core_ready && view.difficulty_in_range && send_allowed(1, difficulty_value)) {
-            RoboGo::io::CommandActions::Default().Assembly(difficulty_value, 1);  // operation 1 = 确认装配
+            // operation 1 = 确认装配
+            RoboGo::io::CommandActions::Default().Assembly(difficulty_value, 1);
             mark_sent(1, difficulty_value);
         }
         // 其余情况不发送：界面上已有「当前不可操作」的提示。
@@ -118,7 +129,8 @@ void DrawAssemblyOverlay(const AssemblyView &view) {
     // 放在底部居中、底栏上方：既不挡准星，也不挡左下血量与右下小地图。
     ImGui::SetNextWindowPos(ImVec2((viewport->Size.x - panel_width) * 0.5f,
                                    viewport->Size.y - 200.0f * scale), ImGuiCond_Always);
-    ImGui::SetNextWindowBgAlpha(0.94f);  // 近乎不透明，保证数字读得清
+    // 近乎不透明，保证数字读得清
+    ImGui::SetNextWindowBgAlpha(0.94f);
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove
                                    | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing
                                    | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs
@@ -129,15 +141,19 @@ void DrawAssemblyOverlay(const AssemblyView &view) {
         return;
     }
 
-    ImGui::TextColored(ImVec4(0.62f, 0.82f, 0.98f, 1.0f), "装配  F1 关闭");  // 标题兼关闭提示
+    // 标题兼关闭提示
+    ImGui::TextColored(ImVec4(0.62f, 0.82f, 0.98f, 1.0f), "装配  F1 关闭");
     ImGui::Separator();
 
     const char *state_text = "未同步";
     ImVec4 state_color(0.6f, 0.6f, 0.6f, 1.0f);
     switch (view.core_basic_state) {
-        case 1: state_text = "初始位"; state_color = ImVec4(0.45f, 0.85f, 0.54f, 1.0f); break;  // 可开始
-        case 2: state_text = "运动中"; state_color = ImVec4(0.95f, 0.78f, 0.35f, 1.0f); break;  // 进行中
-        case 3: state_text = "已到位"; state_color = ImVec4(0.45f, 0.85f, 0.54f, 1.0f); break;  // 可确认
+        // 可开始
+        case 1: state_text = "初始位"; state_color = ImVec4(0.45f, 0.85f, 0.54f, 1.0f); break;
+        // 进行中
+        case 2: state_text = "运动中"; state_color = ImVec4(0.95f, 0.78f, 0.35f, 1.0f); break;
+        // 可确认
+        case 3: state_text = "已到位"; state_color = ImVec4(0.45f, 0.85f, 0.54f, 1.0f); break;
         default: break;
     }
     ImGui::TextDisabled("核心");
@@ -158,10 +174,14 @@ void DrawAssemblyOverlay(const AssemblyView &view) {
         if (digit > 1) {
             ImGui::SameLine();
         }
-        const ImVec4 color = selected ? ImVec4(0.45f, 0.85f, 0.54f, 1.0f)              // 选中：绿
-                                      : (selectable ? ImVec4(0.80f, 0.82f, 0.86f, 1.0f)  // 可选：浅灰
-                                                    : ImVec4(0.42f, 0.44f, 0.48f, 1.0f));  // 超上限：暗灰
-        ImGui::TextColored(color, selected ? "[%d]" : " %d ", digit);  // 选中的加方括号
+        // 选中：绿
+        const ImVec4 color = selected ? ImVec4(0.45f, 0.85f, 0.54f, 1.0f)
+                                      // 可选：浅灰
+                                      : (selectable ? ImVec4(0.80f, 0.82f, 0.86f, 1.0f)
+                                                    // 超上限：暗灰
+                                                    : ImVec4(0.42f, 0.44f, 0.48f, 1.0f));
+        // 选中的加方括号
+        ImGui::TextColored(color, selected ? "[%d]" : " %d ", digit);
     }
     ImGui::SameLine();
     ImGui::TextDisabled("数字键切换");
@@ -179,7 +199,8 @@ void DrawAssemblyOverlay(const AssemblyView &view) {
     } else if (view.core_ready) {
         ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.54f, 1.0f), "[Enter] 确认装配 难度 %d", view.selected_difficulty);
     } else {
-        ImGui::TextDisabled("当前不可操作（等待核心到位）");  // 说明原因，而不是让按钮「静默失效」
+        // 说明原因，而不是让按钮「静默失效」
+        ImGui::TextDisabled("当前不可操作（等待核心到位）");
     }
 
     if (view.core_in_progress) {
@@ -193,13 +214,18 @@ void DrawAssemblyOverlay(const AssemblyView &view) {
 
 // 装配浮层：2027 只有重装有装配流程，F1 开关，Enter 执行、Backspace 取消、1~4 选难度。
 bool ShowAssemblyOverlayImpl(const State &state, RoboGo::io::MqttClient &mqtt_client) {
-    (void) mqtt_client;  // 指令统一走 CommandActions
-    static bool overlay_open = false;    // 只由 UI 线程读写
-    static int selected_difficulty = 0;  // 0 表示还没初始化
+    // 指令统一走 CommandActions
+    (void) mqtt_client;
+    // 只由 UI 线程读写
+    static bool overlay_open = false;
+    // 0 表示还没初始化
+    static int selected_difficulty = 0;
 
     const uint32_t robot_id = GetCurrentRobotId(state);
-    if (!is_in_game_mode() || !IsOneOf(robot_id, 1, 101)) {  // 不在比赛模式或不是重装
-        overlay_open = false;                                // 收起，避免退出比赛后残留
+    // 不在比赛模式或不是重装
+    if (!is_in_game_mode() || !IsOneOf(robot_id, 1, 101)) {
+        // 收起，避免退出比赛后残留
+        overlay_open = false;
         return false;
     }
 
@@ -216,9 +242,12 @@ bool ShowAssemblyOverlayImpl(const State &state, RoboGo::io::MqttClient &mqtt_cl
     view.core_basic_state = has_core_state ? state.tech_core_motion_state_sync->basic_state() : 0;
     view.max_difficulty = has_core_state ? state.tech_core_motion_state_sync->maximum_difficulty_level() : 0;
     view.remain_seconds = has_core_state ? state.tech_core_motion_state_sync->remain_time_all() : 0;
-    view.core_idle = view.core_basic_state == 1;                                   // 初始位：可以开始兑换
-    view.core_ready = view.core_basic_state == 3;                                  // 已到位：可以确认装配
-    view.core_in_progress = view.core_basic_state == 2 || view.core_basic_state == 3;  // 进行中：可以取消
+    // 初始位：可以开始兑换
+    view.core_idle = view.core_basic_state == 1;
+    // 已到位：可以确认装配
+    view.core_ready = view.core_basic_state == 3;
+    // 进行中：可以取消
+    view.core_in_progress = view.core_basic_state == 2 || view.core_basic_state == 3;
     view.difficulty_in_range = selected_difficulty >= 1 && selected_difficulty <= 4
                                && (view.max_difficulty == 0
                                    || selected_difficulty <= static_cast<int>(view.max_difficulty));

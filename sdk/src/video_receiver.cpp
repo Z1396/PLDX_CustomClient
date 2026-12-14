@@ -9,7 +9,8 @@ extern "C" {
 #include <libavutil/imgutils.h>
 #include <libswscale/swscale.h>
 }
-#include <libyuv.h>  // NV12/I420 -> RGBA 的 SIMD 加速转换
+// NV12/I420 -> RGBA 的 SIMD 加速转换
+#include <libyuv.h>
 
 #include <boost/asio.hpp>
 
@@ -226,7 +227,8 @@ private:
     std::string last_error_;
     std::atomic<bool> running_{false};
     bool stopped_once_ = false;
-    SwsContext *sws_ = nullptr;  // 仅在解码线程访问
+    // 仅在解码线程访问
+    SwsContext *sws_ = nullptr;
 };
 
 VideoReceiver::VideoReceiver(VideoReceiverOptions options)

@@ -119,7 +119,8 @@ class SdkPythonTest(unittest.TestCase):
         self.assertTrue(client.last_error == "", "意外错误: " + client.last_error)
 
         client.stop()
-        client.stop()  # 可重复停止
+        # 可重复停止
+        client.stop()
         self.assertEqual(client.callback_errors, [], f"回调异常: {client.callback_errors}")
 
     def test_video_receiver_reads_frame(self) -> None:
@@ -150,7 +151,8 @@ class SdkPythonTest(unittest.TestCase):
         self.assertEqual(receiver.last_error, "")
 
         receiver.stop()
-        receiver.stop()  # 可重复停止
+        # 可重复停止
+        receiver.stop()
 
     @staticmethod
     def _stop_process(proc: subprocess.Popen) -> None:

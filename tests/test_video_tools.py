@@ -47,7 +47,8 @@ class FrameSplitTests(unittest.TestCase):
         self.assertEqual(sender.split_frames(raw), [raw])
 
     def test_make_packets_header_and_shards(self) -> None:
-        frame = bytes(range(256)) * 12  # 3072 字节
+        # 3072 字节
+        frame = bytes(range(256)) * 12
         packets = sender.make_packets(frame, 7, 1392)
         self.assertEqual(len(packets), 3)
         reassembled = bytearray()

@@ -18,7 +18,8 @@
 #include <messages.pb.h>
 // [/pch-split]
 #include "mqtt/event_formatter.hpp"
-#include "app/robot_registry.hpp"   // GetRobotName：robot_id -> 中文名
+// GetRobotName：robot_id -> 中文名
+#include "app/robot_registry.hpp"
 #include "logging/logging.hpp"
 namespace RoboGo::mqtt {
 
@@ -49,18 +50,21 @@ namespace {
 std::string FormatEventText(const Event &event) {
     std::string text;
     switch (event.event_id()) {
-        case 1: {  // 击杀事件：协议规定「参数 1 = 被击杀者，参数 2 = 击杀者」，如 "1,101" 表示 101 击毁 1
+        // 击杀事件：协议规定「参数 1 = 被击杀者，参数 2 = 击杀者」，如 "1,101" 表示 101 击毁 1
+        case 1: {
             const auto parts = SplitByComma(event.param());
             if (parts.has_value()) {
                 // 注意顺序：first 是被击杀者，second 才是击杀者。用「×」代替「击杀了」，
                 // 例：蓝1 × 红1，既短又符合击杀流的阅读习惯。
                 text = GetRobotName(parts->second) + " × " + GetRobotName(parts->first);
             } else {
-                text = "击杀事件: " + event.param();  // 参数格式不符合预期（没有逗号）时原样附上
+                // 参数格式不符合预期（没有逗号）时原样附上
+                text = "击杀事件: " + event.param();
             }
             break;
         }
-        case 2: {  // 前哨站被摧毁（红方前哨站为 11，蓝方前哨站为 111）
+        // 前哨站被摧毁（红方前哨站为 11，蓝方前哨站为 111）
+        case 2: {
             const std::string &param = event.param();
             std::string target_name;
             if (param == "11") {
@@ -68,12 +72,14 @@ std::string FormatEventText(const Event &event) {
             } else if (param == "111") {
                 target_name = "蓝前哨";
             } else {
-                target_name = "前哨" + param;  // 未知 ID 时附上原始值，便于排查
+                // 未知 ID 时附上原始值，便于排查
+                target_name = "前哨" + param;
             }
             text = target_name + "被摧毁";
             break;
         }
-        case 3: {  // 大能量机关激活成功（参数形如 "10,9.6"：激活臂数,平均环数）
+        // 大能量机关激活成功（参数形如 "10,9.6"：激活臂数,平均环数）
+        case 3: {
             const auto parts = SplitByComma(event.param());
             if (parts.has_value()) {
                 text = "大能量机关: " + parts->first + " 臂 / " + parts->second + " 环";
@@ -82,7 +88,8 @@ std::string FormatEventText(const Event &event) {
             }
             break;
         }
-        case 4: {  // 能量机关进入已激活状态（1 小能量机关，2 大能量机关）
+        // 能量机关进入已激活状态（1 小能量机关，2 大能量机关）
+        case 4: {
             const std::string &param = event.param();
             if (param == "1") {
                 text = "小能量机关激活";
@@ -93,7 +100,8 @@ std::string FormatEventText(const Event &event) {
             }
             break;
         }
-        case 5: {  // R 前哨阵地改变控制状态（1 红临时 / 2 红完全 / 3 蓝临时 / 4 蓝完全）
+        // R 前哨阵地改变控制状态（1 红临时 / 2 红完全 / 3 蓝临时 / 4 蓝完全）
+        case 5: {
             const std::string &param = event.param();
             std::string state_name;
             if (param == "1") state_name = "红临时";
@@ -104,7 +112,8 @@ std::string FormatEventText(const Event &event) {
             text = "红前哨: " + state_name;
             break;
         }
-        case 6: {  // B 前哨阵地改变控制状态（参数含义与 case 5 相同）
+        // B 前哨阵地改变控制状态（参数含义与 case 5 相同）
+        case 6: {
             const std::string &param = event.param();
             std::string state_name;
             if (param == "1") state_name = "红临时";
@@ -115,7 +124,8 @@ std::string FormatEventText(const Event &event) {
             text = "蓝前哨: " + state_name;
             break;
         }
-        case 7: {  // R 基地阵地改变控制方（1 红完全 / 2 蓝临时）
+        // R 基地阵地改变控制方（1 红完全 / 2 蓝临时）
+        case 7: {
             const std::string &param = event.param();
             if (param == "1") {
                 text = "红基地: 红完全";
@@ -126,7 +136,8 @@ std::string FormatEventText(const Event &event) {
             }
             break;
         }
-        case 8: {  // B 基地阵地改变控制方（1 蓝完全 / 2 红临时）
+        // B 基地阵地改变控制方（1 蓝完全 / 2 红临时）
+        case 8: {
             const std::string &param = event.param();
             if (param == "1") {
                 text = "蓝基地: 蓝完全";
@@ -137,7 +148,8 @@ std::string FormatEventText(const Event &event) {
             }
             break;
         }
-        case 9: {  // 飞镖命中（第一个参数命中方：1 红 / 2 蓝；第二个参数命中目标）
+        // 飞镖命中（第一个参数命中方：1 红 / 2 蓝；第二个参数命中目标）
+        case 9: {
             const auto parts = SplitByComma(event.param());
             if (parts.has_value()) {
                 const std::string side_name = (parts->first == "1") ? "红" : "蓝";
@@ -157,22 +169,28 @@ std::string FormatEventText(const Event &event) {
             }
             break;
         }
-        case 10:  // 对方飞镖闸门开启（无参数）
+        // 对方飞镖闸门开启（无参数）
+        case 10:
             text = "敌方飞镖闸门开启";
             break;
-        case 11:  // 基地遭到攻击（无参数，每次触发有 5s 内置冷却）
+        // 基地遭到攻击（无参数，每次触发有 5s 内置冷却）
+        case 11:
             text = "我方基地遭攻击";
             break;
-        case 12:  // 对方前哨站停转（无参数）
+        // 对方前哨站停转（无参数）
+        case 12:
             text = "敌方前哨停转";
             break;
-        case 13:  // 对方基地护甲展开（无参数）
+        // 对方基地护甲展开（无参数）
+        case 13:
             text = "敌方基地护甲展开";
             break;
-        case 14:  // 重装战亡临时激活，进入强制退出缓冲期（无参数）
+        // 重装战亡临时激活，进入强制退出缓冲期（无参数）
+        case 14:
             text = "重装战亡，进入强制退出缓冲";
             break;
-        case 15: {  // 装配结果（0 成功 ~ 8 缓冲期到期强制结束）
+        // 装配结果（0 成功 ~ 8 缓冲期到期强制结束）
+        case 15: {
             const std::string &param = event.param();
             std::string result_name;
             if (param == "0") result_name = "成功";
@@ -188,10 +206,12 @@ std::string FormatEventText(const Event &event) {
             text = "装配: " + result_name;
             break;
         }
-        case 16:  // 重装成功安装模块化 42mm 发射机构（无参数）
+        // 重装成功安装模块化 42mm 发射机构（无参数）
+        case 16:
             text = "重装安装 42mm 发射机构";
             break;
-        default:  // 未识别的事件 ID：打印 ID 与原始参数，便于后续补全处理
+        // 未识别的事件 ID：打印 ID 与原始参数，便于后续补全处理
+        default:
             text = "未知事件: ID=" + std::to_string(event.event_id()) + ", 参数=" + event.param();
             break;
     }
@@ -205,19 +225,30 @@ std::string FormatEventText(const Event &event) {
  */
 int EventLogLevel(const uint32_t event_id) {
     switch (event_id) {
-        case 2:   // 前哨站被摧毁
-        case 9:   // 飞镖命中
-        case 11:  // 基地遭到攻击
-        case 14:  // 重装战亡进入缓冲期
+        // 前哨站被摧毁
+        case 2:
+        // 飞镖命中
+        case 9:
+        // 基地遭到攻击
+        case 11:
+        // 重装战亡进入缓冲期
+        case 14:
             return 2;
-        case 5: case 6: case 7: case 8:  // 阵地控制权变更
-        case 10:                         // 敌方飞镖闸门开启
-        case 12:                         // 敌方前哨停转
-        case 13:                         // 敌方基地护甲展开
-        case 15:                         // 装配结果
-        case 16:                         // 42mm 安装成功
+        // 阵地控制权变更
+        case 5: case 6: case 7: case 8:
+        // 敌方飞镖闸门开启
+        case 10:
+        // 敌方前哨停转
+        case 12:
+        // 敌方基地护甲展开
+        case 13:
+        // 装配结果
+        case 15:
+        // 42mm 安装成功
+        case 16:
             return 1;
-        default:                         // 击杀、能量机关等
+        // 击杀、能量机关等
+        default:
             return 0;
     }
 }
@@ -229,20 +260,33 @@ int EventLogLevel(const uint32_t event_id) {
  *        追加后若超过 6 条则丢最旧，防止长时间运行队列无限增长。
  */
 void PushEventToast(State &state, uint32_t event_id, const std::string &text) {
-    int level = -1;  // -1 表示不提示（纯日志事件）
+    // -1 表示不提示（纯日志事件）
+    int level = -1;
     switch (event_id) {
-        case 1: level = 0; break;                             // 击杀：普通提示
-        case 2: level = 2; break;                             // 前哨站被摧毁：危急
-        case 5: case 6: case 7: case 8: level = 1; break;      // 阵地控制变更：重要
-        case 9: level = 2; break;                             // 飞镖命中：危急（2027 命中会致盲并大幅扣血）
-        case 10: level = 1; break;                            // 对方飞镖闸门开启：重要
-        case 11: level = 2; break;                            // 基地遭到攻击：危急
-        case 12: level = 1; break;                            // 对方前哨站停转：重要
-        case 13: level = 1; break;                            // 对方基地护甲展开：重要
-        case 14: level = 2; break;                            // 重装战亡进入缓冲期：危急
-        case 15: level = 1; break;                            // 装配结果：重要
-        case 16: level = 1; break;                            // 模块化 42mm 安装成功：重要
-        default: break;                                       // 其余事件（能量机关等）只进日志，不弹提示
+        // 击杀：普通提示
+        case 1: level = 0; break;
+        // 前哨站被摧毁：危急
+        case 2: level = 2; break;
+        // 阵地控制变更：重要
+        case 5: case 6: case 7: case 8: level = 1; break;
+        // 飞镖命中：危急（2027 命中会致盲并大幅扣血）
+        case 9: level = 2; break;
+        // 对方飞镖闸门开启：重要
+        case 10: level = 1; break;
+        // 基地遭到攻击：危急
+        case 11: level = 2; break;
+        // 对方前哨站停转：重要
+        case 12: level = 1; break;
+        // 对方基地护甲展开：重要
+        case 13: level = 1; break;
+        // 重装战亡进入缓冲期：危急
+        case 14: level = 2; break;
+        // 装配结果：重要
+        case 15: level = 1; break;
+        // 模块化 42mm 安装成功：重要
+        case 16: level = 1; break;
+        // 其余事件（能量机关等）只进日志，不弹提示
+        default: break;
     }
     if (level < 0) {
         return;
@@ -257,7 +301,8 @@ void PushEventToast(State &state, uint32_t event_id, const std::string &text) {
             state.event_toasts.end());
     state.event_toasts.push_back(EventToast{text, now, level});
     if (state.event_toasts.size() > 6) {
-        state.event_toasts.erase(state.event_toasts.begin());  // 同时最多保留 6 条，丢弃最旧
+        // 同时最多保留 6 条，丢弃最旧
+        state.event_toasts.erase(state.event_toasts.begin());
     }
 }
 

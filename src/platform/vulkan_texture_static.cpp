@@ -12,17 +12,26 @@ namespace RoboGo::platform::detail {
  * @return true 上传成功，false 创建/上传失败。
  */
 bool VulkanTextureManagerImpl::UploadStaticTexture(LinuxVideoTexture &texture,
-                                       const uint8_t *data,  // 源像素数据
-                                       const int width,  // 纹理宽度
-                                       const int height) {  // 纹理高度
-    if (texture.image != VK_NULL_HANDLE) {  // 旧图像存在则先销毁
-        DestroyVulkanTexture(texture);  // 销毁旧图像
+                                       // 源像素数据
+                                       const uint8_t *data,
+                                       // 纹理宽度
+                                       const int width,
+                                       // 纹理高度
+                                       const int height) {
+    // 旧图像存在则先销毁
+    if (texture.image != VK_NULL_HANDLE) {
+        // 销毁旧图像
+        DestroyVulkanTexture(texture);
     }
-    if (!CreateVulkanImage(data, width, height, texture)) {  // 创建并上传新的 Vulkan 图像
-        return false;  // 创建/上传失败
+    // 创建并上传新的 Vulkan 图像
+    if (!CreateVulkanImage(data, width, height, texture)) {
+        // 创建/上传失败
+        return false;
     }
-    CreateVideoDescriptorSet(texture);  // 登记 ImGui 描述符集
-    return true;  // 静态纹理上传成功
+    // 登记 ImGui 描述符集
+    CreateVideoDescriptorSet(texture);
+    // 静态纹理上传成功
+    return true;
 }
 
 /**
@@ -32,13 +41,16 @@ bool VulkanTextureManagerImpl::UploadStaticTexture(LinuxVideoTexture &texture,
  * @return true 上传成功，false 槽位不支持或上传失败。
  */
 bool VulkanTextureManagerImpl::UploadStaticImage(const app::TextureSlot slot, const resource::DecodedImage &image) {
-    if (slot == app::TextureSlot::MiniMap) {  // 小地图底图
+    // 小地图底图
+    if (slot == app::TextureSlot::MiniMap) {
         return UploadStaticTexture(mini_map_texture_, image.pixels.data(), image.width, image.height);
     }
-    if (slot == app::TextureSlot::MiniMapTerrain) {  // 地形分层叠加层（按 M 键开关）
+    // 地形分层叠加层（按 M 键开关）
+    if (slot == app::TextureSlot::MiniMapTerrain) {
         return UploadStaticTexture(mini_map_terrain_texture_, image.pixels.data(), image.width, image.height);
     }
-    return false;  // 视频槽不接受已解码图像
+    // 视频槽不接受已解码图像
+    return false;
 }
 
 bool VulkanTextureManager::UploadStaticImage(const app::TextureSlot slot,

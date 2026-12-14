@@ -52,13 +52,20 @@ struct KeyboardMouseControl final : Message {
     static constexpr MessageType kType = MessageType::KeyboardMouseControl;
     KeyboardMouseControl() : Message(kType) {}
 
-    std::int32_t mouse_x = 0;            // 鼠标 x 轴移动速度
-    std::int32_t mouse_y = 0;            // 鼠标 y 轴移动速度
-    std::int32_t mouse_z = 0;            // 鼠标滚轮移动速度
-    bool left_button_down = false;       // 左键是否按下
-    bool right_button_down = false;      // 右键是否按下
-    bool mid_button_down = false;        // 中键是否按下
-    std::uint32_t keyboard_value = 0;    // 键盘按键位掩码（bit0-15）
+    // 鼠标 x 轴移动速度
+    std::int32_t mouse_x = 0;
+    // 鼠标 y 轴移动速度
+    std::int32_t mouse_y = 0;
+    // 鼠标滚轮移动速度
+    std::int32_t mouse_z = 0;
+    // 左键是否按下
+    bool left_button_down = false;
+    // 右键是否按下
+    bool right_button_down = false;
+    // 中键是否按下
+    bool mid_button_down = false;
+    // 键盘按键位掩码（bit0-15）
+    std::uint32_t keyboard_value = 0;
 };
 
 // 2.2.2 CustomControl（上行，75Hz，最大 60 字节）。
@@ -66,7 +73,8 @@ struct CustomControl final : Message {
     static constexpr MessageType kType = MessageType::CustomControl;
     CustomControl() : Message(kType) {}
 
-    std::string data;  // 原始自定义数据（<= 60 字节）
+    // 原始自定义数据（<= 60 字节）
+    std::string data;
 };
 
 // 2.2.18 MapClickCmd（上行，触发式）。
@@ -74,14 +82,22 @@ struct MapClickCmd final : Message {
     static constexpr MessageType kType = MessageType::MapClickCmd;
     MapClickCmd() : Message(kType) {}
 
-    std::uint32_t is_send_all = 0;   // 发送范围 0/1/2
-    std::string robot_id;            // 目标机器人 ID 列表（固定 7 字节原始数据）
-    std::uint32_t mode = 0;          // 标记类型 1-4
-    std::uint32_t enemy_id = 0;      // 标定的对方 ID
-    std::uint32_t ascii = 0;         // 自定义图标 ASCII 码
-    std::uint32_t type = 0;          // 标记模式 1=地图 2=对方机器人
-    float map_x = 0.0F;              // 地图坐标 X
-    float map_y = 0.0F;              // 地图坐标 Y
+    // 发送范围 0/1/2
+    std::uint32_t is_send_all = 0;
+    // 目标机器人 ID 列表（固定 7 字节原始数据）
+    std::string robot_id;
+    // 标记类型 1-4
+    std::uint32_t mode = 0;
+    // 标定的对方 ID
+    std::uint32_t enemy_id = 0;
+    // 自定义图标 ASCII 码
+    std::uint32_t ascii = 0;
+    // 标记模式 1=地图 2=对方机器人
+    std::uint32_t type = 0;
+    // 地图坐标 X
+    float map_x = 0.0F;
+    // 地图坐标 Y
+    float map_y = 0.0F;
 };
 
 // 2.2.21 AssemblyCommand（上行，触发式，最高 10Hz）。
@@ -89,8 +105,10 @@ struct AssemblyCommand final : Message {
     static constexpr MessageType kType = MessageType::AssemblyCommand;
     AssemblyCommand() : Message(kType) {}
 
-    std::uint32_t operation = 0;   // 装配操作类型 0/1/2
-    std::uint32_t difficulty = 0;  // 选中的装配难度
+    // 装配操作类型 0/1/2
+    std::uint32_t operation = 0;
+    // 选中的装配难度
+    std::uint32_t difficulty = 0;
 };
 
 // 2.2.23 RobotPerformanceSelectionCommand（上行，触发式，最高 10Hz）。
@@ -98,9 +116,12 @@ struct RobotPerformanceSelectionCommand final : Message {
     static constexpr MessageType kType = MessageType::RobotPerformanceSelectionCommand;
     RobotPerformanceSelectionCommand() : Message(kType) {}
 
-    std::uint32_t shooter = 0;         // 发射机构性能体系
-    std::uint32_t chassis = 0;         // 底盘性能体系
-    std::uint32_t sentry_control = 0;  // 哨兵控制方式
+    // 发射机构性能体系
+    std::uint32_t shooter = 0;
+    // 底盘性能体系
+    std::uint32_t chassis = 0;
+    // 哨兵控制方式
+    std::uint32_t sentry_control = 0;
 };
 
 // 2.2.25 CommonCommand（上行，触发式，最高 10Hz）。
@@ -108,8 +129,10 @@ struct CommonCommand final : Message {
     static constexpr MessageType kType = MessageType::CommonCommand;
     CommonCommand() : Message(kType) {}
 
-    std::uint32_t cmd_type = 0;  // 指令类型
-    std::uint32_t param = 0;     // 参数
+    // 指令类型
+    std::uint32_t cmd_type = 0;
+    // 参数
+    std::uint32_t param = 0;
 };
 
 // 2.2.26 RuneActivateCommand（上行，触发式，最高 10Hz）。
@@ -117,7 +140,8 @@ struct RuneActivateCommand final : Message {
     static constexpr MessageType kType = MessageType::RuneActivateCommand;
     RuneActivateCommand() : Message(kType) {}
 
-    std::uint32_t activate = 0;  // 1=开启
+    // 1=开启
+    std::uint32_t activate = 0;
 };
 
 // 2.2.29 DartCommand（上行，触发式，最高 10Hz）。
@@ -125,9 +149,12 @@ struct DartCommand final : Message {
     static constexpr MessageType kType = MessageType::DartCommand;
     DartCommand() : Message(kType) {}
 
-    std::uint32_t target_id = 0;     // 目标 ID
-    bool open = false;               // 闸门开关
-    bool launch_confirm = false;     // 是否确认发射
+    // 目标 ID
+    std::uint32_t target_id = 0;
+    // 闸门开关
+    bool open = false;
+    // 是否确认发射
+    bool launch_confirm = false;
 };
 
 // 2.2.31 SentryCtrlCommand（上行，触发式，最高 10Hz）。
@@ -135,7 +162,8 @@ struct SentryCtrlCommand final : Message {
     static constexpr MessageType kType = MessageType::SentryCtrlCommand;
     SentryCtrlCommand() : Message(kType) {}
 
-    std::uint32_t command_id = 0;  // 指令编号（0=无效）
+    // 指令编号（0=无效）
+    std::uint32_t command_id = 0;
 };
 
 // 2.2.3 GameStatus（下行，5Hz）。
@@ -170,8 +198,10 @@ struct GlobalUnitStatus final : Message {
     std::uint32_t enemy_base_shield = 0;
     std::uint32_t outpost_B_health = 0;
     std::uint32_t outpost_B_status = 0;
-    std::vector<std::uint32_t> robot_health;  // 己方 1/3/4/7 + 对方 1/3/4/7
-    std::vector<std::int32_t> robot_bullets;  // 己方剩余累计发弹量
+    // 己方 1/3/4/7 + 对方 1/3/4/7
+    std::vector<std::uint32_t> robot_health;
+    // 己方剩余累计发弹量
+    std::vector<std::int32_t> robot_bullets;
     std::uint32_t total_damage_ally = 0;
     std::uint32_t total_damage_enemy = 0;
     std::uint32_t total_CP_ally = 0;
@@ -195,7 +225,8 @@ struct Event final : Message {
     Event() : Message(kType) {}
 
     std::int32_t event_id = 0;
-    std::string param;  // 事件参数（含义随 event_id 变化）
+    // 事件参数（含义随 event_id 变化）
+    std::string param;
 };
 
 // 2.2.11 RobotDynamicStatus（下行，10Hz）。
@@ -220,9 +251,12 @@ struct RobotDynamicStatus final : Message {
 
 // 2.2.19 雷达单个机器人信息。
 struct RadarSingleRobotInfo {
-    std::uint32_t target_pos_x = 0;   // cm
-    std::uint32_t target_pos_y = 0;   // cm
-    std::uint32_t is_high_light = 0;  // 0=否 1=是 2=是但定位离线
+    // cm
+    std::uint32_t target_pos_x = 0;
+    // cm
+    std::uint32_t target_pos_y = 0;
+    // 0=否 1=是 2=是但定位离线
+    std::uint32_t is_high_light = 0;
 };
 
 // 2.2.19 RadarInfoToClient（下行，触发式），8 台机器人位置。

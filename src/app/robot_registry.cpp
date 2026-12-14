@@ -1,7 +1,9 @@
 // 机器人 ID 与显示名的映射实现。
 #include "app/robot_registry.hpp"
-#include "app/number_parser.hpp"  // 无异常整数解析（from_chars + std::expected）
-#include "app/team_util.hpp"   // IsRedRobotId：阵营判定单一来源
+// 无异常整数解析（from_chars + std::expected）
+#include "app/number_parser.hpp"
+// IsRedRobotId：阵营判定单一来源
+#include "app/team_util.hpp"
 #include "logging/logging.hpp"
 namespace RoboGo::app::robot_registry {
 
@@ -15,7 +17,8 @@ std::string GetRobotName(const std::string &robot_id) {
         return "未知机器人";
     }
 
-    const auto parsed_id = RoboGo::app::ParseInteger<int>(robot_id);  // 不抛异常，失败带具体原因
+    // 不抛异常，失败带具体原因
+    const auto parsed_id = RoboGo::app::ParseInteger<int>(robot_id);
     if (!parsed_id.has_value()) {
         SPDLOG_WARN("机器人ID解析失败 robot_id={} reason={}", robot_id,
                     RoboGo::app::ToString(parsed_id.error()));
@@ -24,7 +27,8 @@ std::string GetRobotName(const std::string &robot_id) {
     const int id = *parsed_id;
 
     const bool is_red = team_util::IsRedRobotId(static_cast<uint32_t>(id));
-    const int num = is_red ? id : id - 100;  // 换算成 1~11 的兵种编号
+    // 换算成 1~11 的兵种编号
+    const int num = is_red ? id : id - 100;
     const std::string prefix = is_red ? "红" : "蓝";
 
     // 日志/Toast 用短名：红1 / 红3 / 蓝3 / 红基地 / 红前哨，避免长串兵种名挤满事件流。

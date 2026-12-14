@@ -11,7 +11,8 @@
 #include "ui/video_uv.hpp"
 #include "video/video_decoder.hpp"
 #include "video/video_shards_manager.hpp"
-#include <libyuv.h>  // 验证 ABGR 在小端平台的内存字节序
+// 验证 ABGR 在小端平台的内存字节序
+#include <libyuv.h>
 namespace {
 
 int checks = 0;

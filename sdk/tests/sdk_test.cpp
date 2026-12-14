@@ -271,7 +271,8 @@ void TestCAbiRobustness() {
     Check(rm_client_stop(client) == RM2027_OK, "C ABI 再次停止");
 
     rm_client_destroy(client);
-    rm_client_destroy(nullptr);  // 重复销毁/空指针安全
+    // 重复销毁/空指针安全
+    rm_client_destroy(nullptr);
 
     Check(rm_client_stop(nullptr) == RM2027_ERR_INVALID_ARG, "C ABI stop(NULL)");
 }
@@ -285,7 +286,8 @@ void TestClientLifecycle() {
     rm2027::Client client(options);
     client.on<rm2027::GameStatus>([](std::unique_ptr<rm2027::GameStatus>) {});
     client.start();
-    client.start();  // 重复 start 无副作用
+    // 重复 start 无副作用
+    client.start();
     Check(client.is_running(), "Client 启动");
     client.stop();
     client.stop();

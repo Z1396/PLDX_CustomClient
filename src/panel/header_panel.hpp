@@ -1,7 +1,8 @@
 // 主 HUD 顶部区声明：绘制状态胶囊、双方队伍条，以及判罚/事件浮层。
 #pragma once
 
-#include "main_window.hpp"  // 提供 State 全局状态类型
+// 提供 State 全局状态类型
+#include "main_window.hpp"
 // 绘制主 HUD 顶部区（全视口无交互覆盖层，元素按定稿绝对坐标自绘）。
 void ShowHeaderPanel(const State &state);
 

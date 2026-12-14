@@ -26,13 +26,20 @@ extern "C" {
 // 错误码。
 enum {
     RM2027_OK = 0,
-    RM2027_ERR_INVALID_ARG = -1,     // 空指针/非法参数
-    RM2027_ERR_NOT_CONNECTED = -2,   // 客户端未启动或尚未连接
-    RM2027_ERR_UNKNOWN_TOPIC = -3,   // topic 不是支持的上行消息
-    RM2027_ERR_INVALID_JSON = -4,    // JSON 语法或字段类型错误
-    RM2027_ERR_UNSUPPORTED = -5,     // 消息/操作未实现
-    RM2027_ERR_INTERNAL = -6,        // 内部异常
-    RM2027_ERR_NO_FRAME = -7,        // 视频接收器尚无可用帧
+    // 空指针/非法参数
+    RM2027_ERR_INVALID_ARG = -1,
+    // 客户端未启动或尚未连接
+    RM2027_ERR_NOT_CONNECTED = -2,
+    // topic 不是支持的上行消息
+    RM2027_ERR_UNKNOWN_TOPIC = -3,
+    // JSON 语法或字段类型错误
+    RM2027_ERR_INVALID_JSON = -4,
+    // 消息/操作未实现
+    RM2027_ERR_UNSUPPORTED = -5,
+    // 内部异常
+    RM2027_ERR_INTERNAL = -6,
+    // 视频接收器尚无可用帧
+    RM2027_ERR_NO_FRAME = -7,
 };
 
 // 不透明句柄。

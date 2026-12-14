@@ -404,7 +404,8 @@ bool VideoDecoder::SendAndReceive(AVPacket *input_packet,
             perf::AddVideoCounter(VideoCounter::KeyframeWaits);
             if (allow_software_fallback && is_hardware_decoder_ &&
                 !software_fallback_attempted_ && ReinitializeWithSoftwareDecoder()) {
-                return false;  // 调用方用同一 AU 递归重试。
+                // 调用方用同一 AU 递归重试。
+                return false;
             }
         }
         return true;

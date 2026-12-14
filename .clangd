@@ -3,9 +3,12 @@
 # 背景：本项目用 CMake + Ninja 构建，Linux 预设输出到 build/linux-release；
 #       clangd 默认只从源文件所在目录向上逐级查找 compile_commands.json，
 #       不会向下进入 build/ 子目录，因此必须显式告诉它编译数据库在哪里。
+#       这里指向构建时生成的“裁剪版”数据库（只含一方源码，约 70 条），
+#       避免 clangd 索引 800+ 条重复/第三方 TU 导致跳转很慢。
+#       若改用 debug 预设，把下面路径换成 build/linux-debug/clangd。
 #
 # 验证：执行
 #   clangd --check=src/main.cpp
 # 应输出 All checks completed, 0 errors。
 CompileFlags:
-  CompilationDatabase: build/linux-release
+  CompilationDatabase: build/linux-release/clangd

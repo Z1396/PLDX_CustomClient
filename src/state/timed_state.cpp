@@ -23,7 +23,8 @@ std::optional<std::size_t> TimedState::IndexOf(const std::string_view topic) {
 void TimedState::MarkUpdated(const std::string_view topic, const DataSource source,
                              const TimePoint now) {
     const auto index = IndexOf(topic);
-    if (!index.has_value()) return; // 未知 topic 由协议统计页单独处理
+    // 未知 topic 由协议统计页单独处理
+    if (!index.has_value()) return;
     TopicTiming &entry = entries_[*index];
     entry.updated_at = now;
     entry.source = source;

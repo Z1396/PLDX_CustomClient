@@ -1,6 +1,8 @@
-#pragma once  // 头文件包含守卫：防止重复包含
+// 头文件包含守卫：防止重复包含
+#pragma once
 
-#include <pch.hpp>  // 预编译头(PCH)：集中包含常用标准库与第三方库
+// 预编译头(PCH)：集中包含常用标准库与第三方库
+#include <pch.hpp>
 // [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include <array>
 #include <cstddef>
@@ -29,10 +31,13 @@
 // 依赖：无（仅标准库）。
 // ============================================================================
 
-namespace RoboGo::io::controller {  // 控制器输入命名空间
+// 控制器输入命名空间
+namespace RoboGo::io::controller {
 
-inline constexpr std::uint16_t kCmdIdControllerData = 0x0302;  // 旧「自定义控制器→机器人」命令码（多数手柄固件沿用它）
-inline constexpr std::uint16_t kCmdIdKeyboardMouseSim = 0x0306;  // 旧「控制器模拟键鼠」命令码（2027 已删除，仅作识别提示）
+// 旧「自定义控制器→机器人」命令码（多数手柄固件沿用它）
+inline constexpr std::uint16_t kCmdIdControllerData = 0x0302;
+// 旧「控制器模拟键鼠」命令码（2027 已删除，仅作识别提示）
+inline constexpr std::uint16_t kCmdIdKeyboardMouseSim = 0x0306;
 
 // ---------------- 默认载荷布局（30 字节，小端） ----------------
 // 偏移 0..1   int16   axis_x    左/右摇杆横向，-1000(左) .. +1000(右)
@@ -46,8 +51,10 @@ inline constexpr std::size_t kAxisYOffset = 2;
 inline constexpr std::size_t kAxisZOffset = 4;
 inline constexpr std::size_t kButtonsOffset = 6;
 inline constexpr std::size_t kSwitchesOffset = 8;
-inline constexpr std::size_t kMinPayloadSize = 10;   // 至少要能解出前 5 个字段
-inline constexpr std::size_t kRecommendedPayloadSize = 30;  // 与 0x0302 的 30 字节对齐
+// 至少要能解出前 5 个字段
+inline constexpr std::size_t kMinPayloadSize = 10;
+// 与 0x0302 的 30 字节对齐
+inline constexpr std::size_t kRecommendedPayloadSize = 30;
 
 /**
  * @brief 从载荷里读一个小端 int16。
@@ -56,8 +63,10 @@ inline constexpr std::size_t kRecommendedPayloadSize = 30;  // 与 0x0302 的 30
  */
 inline std::int16_t ReadInt16(const std::span<const std::uint8_t> data, const std::size_t offset) {
     const std::uint16_t raw = static_cast<std::uint16_t>(
-            data[offset] | (static_cast<std::uint16_t>(data[offset + 1]) << 8));  // 小端拼接
-    return static_cast<std::int16_t>(raw);  // 重新解释为有符号
+            // 小端拼接
+            data[offset] | (static_cast<std::uint16_t>(data[offset + 1]) << 8));
+    // 重新解释为有符号
+    return static_cast<std::int16_t>(raw);
 }
 
 /**
@@ -65,19 +74,26 @@ inline std::int16_t ReadInt16(const std::span<const std::uint8_t> data, const st
  */
 inline std::uint16_t ReadUint16(const std::span<const std::uint8_t> data, const std::size_t offset) {
     return static_cast<std::uint16_t>(
-            data[offset] | (static_cast<std::uint16_t>(data[offset + 1]) << 8));  // 小端拼接
+            // 小端拼接
+            data[offset] | (static_cast<std::uint16_t>(data[offset + 1]) << 8));
 }
 
 /**
  * @brief 解码后的原始控制器状态。
  */
 struct RawState {
-    std::int16_t axis_x = 0;      // 横轴（-1000..1000）
-    std::int16_t axis_y = 0;      // 纵轴（-1000..1000）
-    std::int16_t axis_z = 0;      // 第三轴（-1000..1000）
-    std::uint16_t buttons = 0;    // 按键位图
-    std::uint16_t switches = 0;   // 拨杆/档位
-    bool valid = false;           // 载荷长度是否足够
+    // 横轴（-1000..1000）
+    std::int16_t axis_x = 0;
+    // 纵轴（-1000..1000）
+    std::int16_t axis_y = 0;
+    // 第三轴（-1000..1000）
+    std::int16_t axis_z = 0;
+    // 按键位图
+    std::uint16_t buttons = 0;
+    // 拨杆/档位
+    std::uint16_t switches = 0;
+    // 载荷长度是否足够
+    bool valid = false;
 };
 
 /**
@@ -87,14 +103,20 @@ struct RawState {
  */
 inline RawState DecodeDefaultLayout(const std::span<const std::uint8_t> data) {
     RawState state;
-    if (data.size() < kMinPayloadSize) {  // 长度不够，宁可不用也不要读越界
+    // 长度不够，宁可不用也不要读越界
+    if (data.size() < kMinPayloadSize) {
         return state;
     }
-    state.axis_x = ReadInt16(data, kAxisXOffset);        // 横轴
-    state.axis_y = ReadInt16(data, kAxisYOffset);        // 纵轴
-    state.axis_z = ReadInt16(data, kAxisZOffset);        // 第三轴
-    state.buttons = ReadUint16(data, kButtonsOffset);    // 按键
-    state.switches = ReadUint16(data, kSwitchesOffset);  // 拨杆
+    // 横轴
+    state.axis_x = ReadInt16(data, kAxisXOffset);
+    // 纵轴
+    state.axis_y = ReadInt16(data, kAxisYOffset);
+    // 第三轴
+    state.axis_z = ReadInt16(data, kAxisZOffset);
+    // 按键
+    state.buttons = ReadUint16(data, kButtonsOffset);
+    // 拨杆
+    state.switches = ReadUint16(data, kSwitchesOffset);
     state.valid = true;
     return state;
 }
@@ -103,8 +125,10 @@ inline RawState DecodeDefaultLayout(const std::span<const std::uint8_t> data) {
 // 映射目标：kind=0 不映射；kind=1 键盘位（index=0..15，对应协议 W/S/A/D/Shift/Ctrl/Q/E/R/F/G/Z/X/C/V/B）；
 //          kind=2 鼠标键（index=0 左键 / 1 右键 / 2 中键）。
 struct ButtonTarget {
-    std::uint8_t kind = 0;   // 目标类型
-    std::uint8_t index = 0;  // 目标下标
+    // 目标类型
+    std::uint8_t kind = 0;
+    // 目标下标
+    std::uint8_t index = 0;
 };
 
 // 默认映射（**按你们手柄的实际按键顺序改这张表**，逻辑不用动）：
@@ -114,30 +138,48 @@ struct ButtonTarget {
 //   bit8 → W    bit9 → S    bit10 → A    bit11 → D
 //   bit12 → G   bit13 → Z   bit14/15 保留
 inline constexpr std::array<ButtonTarget, 16> kDefaultButtonMap = {{
-        {2, 0},  // bit0  → 鼠标左键
-        {2, 1},  // bit1  → 鼠标右键
-        {1, 4},  // bit2  → Shift
-        {1, 5},  // bit3  → Ctrl
-        {1, 6},  // bit4  → Q
-        {1, 7},  // bit5  → E
-        {1, 8},  // bit6  → R
-        {1, 9},  // bit7  → F
-        {1, 0},  // bit8  → W
-        {1, 1},  // bit9  → S
-        {1, 2},  // bit10 → A
-        {1, 3},  // bit11 → D
-        {1, 10}, // bit12 → G
-        {1, 11}, // bit13 → Z
-        {0, 0},  // bit14 保留
-        {0, 0},  // bit15 保留
+        // bit0  → 鼠标左键
+        {2, 0},
+        // bit1  → 鼠标右键
+        {2, 1},
+        // bit2  → Shift
+        {1, 4},
+        // bit3  → Ctrl
+        {1, 5},
+        // bit4  → Q
+        {1, 6},
+        // bit5  → E
+        {1, 7},
+        // bit6  → R
+        {1, 8},
+        // bit7  → F
+        {1, 9},
+        // bit8  → W
+        {1, 0},
+        // bit9  → S
+        {1, 1},
+        // bit10 → A
+        {1, 2},
+        // bit11 → D
+        {1, 3},
+        // bit12 → G
+        {1, 10},
+        // bit13 → Z
+        {1, 11},
+        // bit14 保留
+        {0, 0},
+        // bit15 保留
+        {0, 0},
 }};
 
 /**
  * @brief 映射后的输入事件。
  */
 struct MappedInput {
-    std::uint32_t keyboard_bits = 0;  // 键盘位掩码（bit0..15 对应协议键位）
-    std::uint32_t mouse_buttons = 0;  // 鼠标键掩码（bit0 左 / bit1 右 / bit2 中，与 keyboard_mouse_state_manager 内部定义一致）
+    // 键盘位掩码（bit0..15 对应协议键位）
+    std::uint32_t keyboard_bits = 0;
+    // 鼠标键掩码（bit0 左 / bit1 右 / bit2 中，与 keyboard_mouse_state_manager 内部定义一致）
+    std::uint32_t mouse_buttons = 0;
 };
 
 /**
@@ -147,14 +189,19 @@ struct MappedInput {
  */
 inline MappedInput MapButtons(const std::uint16_t raw_buttons) {
     MappedInput mapped;
-    for (std::size_t bit = 0; bit < kDefaultButtonMap.size(); ++bit) {  // 逐位检查
-        if ((raw_buttons & (1u << bit)) == 0) {  // 该位未按下
+    // 逐位检查
+    for (std::size_t bit = 0; bit < kDefaultButtonMap.size(); ++bit) {
+        // 该位未按下
+        if ((raw_buttons & (1u << bit)) == 0) {
             continue;
         }
-        const ButtonTarget &target = kDefaultButtonMap[bit];  // 取该位的映射目标
-        if (target.kind == 1 && target.index < 16) {  // 键盘位
+        // 取该位的映射目标
+        const ButtonTarget &target = kDefaultButtonMap[bit];
+        // 键盘位
+        if (target.kind == 1 && target.index < 16) {
             mapped.keyboard_bits |= (1u << target.index);
-        } else if (target.kind == 2 && target.index < 3) {  // 鼠标键
+        // 鼠标键
+        } else if (target.kind == 2 && target.index < 3) {
             mapped.mouse_buttons |= (1u << target.index);
         }
     }
@@ -162,8 +209,10 @@ inline MappedInput MapButtons(const std::uint16_t raw_buttons) {
 }
 
 // ---------------- 摇杆 → 鼠标速度 ----------------
-inline constexpr int kDefaultAxisDeadzone = 120;            // 死区（千分比）：±120 以内视为回中，抑制漂移
-inline constexpr float kDefaultPixelsPerSecond = 900.0f;    // 满杆时每秒注入的鼠标像素（灵敏度=1 时）
+// 死区（千分比）：±120 以内视为回中，抑制漂移
+inline constexpr int kDefaultAxisDeadzone = 120;
+// 满杆时每秒注入的鼠标像素（灵敏度=1 时）
+inline constexpr float kDefaultPixelsPerSecond = 900.0f;
 
 /**
  * @brief 把摇杆轴值换算成「每秒像素速度」。
@@ -175,20 +224,28 @@ inline constexpr float kDefaultPixelsPerSecond = 900.0f;    // 满杆时每秒�
 inline float AxisToVelocity(const std::int16_t axis,
                             const int deadzone = kDefaultAxisDeadzone,
                             const float pixels_per_second = kDefaultPixelsPerSecond) {
-    const int value = static_cast<int>(axis);  // 提升成 int 便于取绝对值
-    const int magnitude = value < 0 ? -value : value;  // 手动取绝对值，避免引入 <cstdlib>
-    if (magnitude <= deadzone) {  // 死区内
+    // 提升成 int 便于取绝对值
+    const int value = static_cast<int>(axis);
+    // 手动取绝对值，避免引入 <cstdlib>
+    const int magnitude = value < 0 ? -value : value;
+    // 死区内
+    if (magnitude <= deadzone) {
         return 0.0f;
     }
-    const int span = 1000 - deadzone;  // 死区外的有效行程
-    if (span <= 0) {  // 参数异常（死区 >= 1000）时不做映射
+    // 死区外的有效行程
+    const int span = 1000 - deadzone;
+    // 参数异常（死区 >= 1000）时不做映射
+    if (span <= 0) {
         return 0.0f;
     }
-    float normalized = static_cast<float>(magnitude - deadzone) / static_cast<float>(span);  // 归一化到 0..1
-    if (normalized > 1.0f) {  // 超量程（个别固件会给出 >1000 的值）
+    // 归一化到 0..1
+    float normalized = static_cast<float>(magnitude - deadzone) / static_cast<float>(span);
+    // 超量程（个别固件会给出 >1000 的值）
+    if (normalized > 1.0f) {
         normalized = 1.0f;
     }
-    return (value < 0 ? -normalized : normalized) * pixels_per_second;  // 带符号输出
+    // 带符号输出
+    return (value < 0 ? -normalized : normalized) * pixels_per_second;
 }
 
 }  // namespace RoboGo::io::controller

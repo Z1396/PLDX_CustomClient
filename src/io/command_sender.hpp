@@ -58,15 +58,20 @@ private:
 
 [[nodiscard]] inline RuneActivateCommand MakeRuneActivateCommand() {
     RuneActivateCommand command;
-    command.set_activate(1);  // 协议固定：1=开启。
+    // 协议固定：1=开启。
+    command.set_activate(1);
     return command;
 }
 
 enum class RuneActivateSendResult {
-    Queued,         // 已通过 PublishCommand 交给 MQTT 异步发布，不代表裁判系统已回执。
-    NotConnected,   // 未连接/未完成订阅，未序列化发布。
-    RateLimited,    // 距上次成功提交不足 100ms，未发布。
-    PublishFailed,  // 协议校验、序列化失败，未发布。
+    // 已通过 PublishCommand 交给 MQTT 异步发布，不代表裁判系统已回执。
+    Queued,
+    // 未连接/未完成订阅，未序列化发布。
+    NotConnected,
+    // 距上次成功提交不足 100ms，未发布。
+    RateLimited,
+    // 协议校验、序列化失败，未发布。
+    PublishFailed,
 };
 
 template<typename Message, typename MqttClientT = MqttClient>
@@ -188,7 +193,8 @@ inline void SendDartCommand(MqttClient &mqtt_client, uint32_t target_id, bool op
     CommandOptions options;
     options.label = launch_confirm ? "DartCommand(launch)" : "DartCommand";
     options.command_class = launch_confirm ? CommandClass::Critical : CommandClass::Action;
-    options.confirmed = launch_confirm; // 发射入口已在 UI 二次确认
+    // 发射入口已在 UI 二次确认
+    options.confirmed = launch_confirm;
     (void)SubmitOrPublish(mqtt_client, "DartCommand", command, options);
 }
 

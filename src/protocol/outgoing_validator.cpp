@@ -9,11 +9,16 @@
 namespace RoboGo::protocol {
 namespace {
 
-constexpr std::size_t kCustomControlMaxBytes = 60;   // §2.2.2，图传 0x0311
-constexpr std::size_t kCustomByteBlockMaxBytes = 300; // §2.2.20，2.4 kbit
-constexpr std::size_t kMapClickRobotIdBytes = 7;      // §2.2.17 / §2.2.18
-constexpr int kGlobalUnitRobotHealthCount = 8;       // 己方 1/3/4/7 + 对方 1/3/4/7
-constexpr int kRadarTargetCount = 8;                 // 同上
+// §2.2.2，图传 0x0311
+constexpr std::size_t kCustomControlMaxBytes = 60;
+// §2.2.20，2.4 kbit
+constexpr std::size_t kCustomByteBlockMaxBytes = 300;
+// §2.2.17 / §2.2.18
+constexpr std::size_t kMapClickRobotIdBytes = 7;
+// 己方 1/3/4/7 + 对方 1/3/4/7
+constexpr int kGlobalUnitRobotHealthCount = 8;
+// 同上
+constexpr int kRadarTargetCount = 8;
 
 std::string TypeName(const google::protobuf::MessageLite &message) {
     return std::string(message.GetTypeName());

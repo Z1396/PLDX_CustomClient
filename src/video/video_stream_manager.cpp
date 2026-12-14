@@ -67,7 +67,8 @@ void VideoStreamManager::HandleCompleteFrame(const std::vector<uint8_t> &frame,
                 reset_shards_requested_.store(true, std::memory_order_release);
                 stream_ready = false;
                 if (display_reset_callback_) display_reset_callback_();
-                return;  // 旧格式的缓存/参考链已失效，从下一完整 AU 开始。
+                // 旧格式的缓存/参考链已失效，从下一完整 AU 开始。
+                return;
             }
         } else if (video_decoder.codec() == VideoCodec::Unknown ||
                    !video_decoder.is_available()) {

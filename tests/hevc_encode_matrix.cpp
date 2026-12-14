@@ -28,8 +28,10 @@ struct MatrixCase {
     AVPixelFormat pixel_format;
     int gop;
     int b_frames;
-    const char *profile;      // 传给 libx265 的 profile 名；nullptr 表示由像素格式推断
-    const char *x265_params;  // 额外 x265 参数；nullptr 表示无
+    // 传给 libx265 的 profile 名；nullptr 表示由像素格式推断
+    const char *profile;
+    // 额外 x265 参数；nullptr 表示无
+    const char *x265_params;
 };
 
 std::string AvError(const int error) {

@@ -5,9 +5,12 @@
 #include "protocol_panel.hpp"
 #include <unordered_map>
 
-#include "imgui_internal.h"  // ImGui::GetScale（DPI 缩放）
-#include "io/command_service.hpp"  // 指令审计快照
-#include "main_window.hpp"  // State::timed
+// ImGui::GetScale（DPI 缩放）
+#include "imgui_internal.h"
+// 指令审计快照
+#include "io/command_service.hpp"
+// State::timed
+#include "main_window.hpp"
 #include "mqtt/protocol_stats.hpp"
 #include "protocol/message_metadata.hpp"
 #include "protocol/radar_wire.hpp"

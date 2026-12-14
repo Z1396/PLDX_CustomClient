@@ -24,7 +24,8 @@ inline constexpr ModeTheme kModeThemes[3] = {
         {"空中", "AIR", IM_COL32(146, 202, 160, 255)},
 };
 
-inline int g_active_tab = 0;  // 0 哨兵 / 1 飞镖 / 2 空中
+// 0 哨兵 / 1 飞镖 / 2 空中
+inline int g_active_tab = 0;
 
 enum class ButtonKind { Ghost, Primary, Danger, TabOn, TabOff };
 

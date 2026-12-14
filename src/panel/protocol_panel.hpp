@@ -6,7 +6,8 @@
 #include "imgui.h"
 // [/pch-split]
 #include "io/mqtt_client.hpp"
-struct State;  // 全局状态；仅用于读取 TimedState，避免头文件循环依赖
+// 全局状态；仅用于读取 TimedState，避免头文件循环依赖
+struct State;
 
 namespace RoboGo::panel {
 

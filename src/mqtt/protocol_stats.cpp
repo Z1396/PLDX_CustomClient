@@ -15,7 +15,8 @@ struct TopicRuntime {
     std::array<std::uint32_t, kRateWindowSeconds> buckets{};
     std::size_t bucket_index = 0;
     std::chrono::steady_clock::time_point bucket_epoch{};
-    std::string last_summary;  // 最近一条消息的关键字段摘要
+    // 最近一条消息的关键字段摘要
+    std::string last_summary;
 };
 
 std::array<TopicRuntime, kMaxMetadataIndex> g_topic_runtime{};
@@ -69,7 +70,8 @@ void AdvanceBuckets(TopicRuntime &runtime, const std::chrono::steady_clock::time
 void RecordTopicArrival(const std::string_view topic) {
     const auto index = FindMetadataIndex(topic);
     if (!index.has_value()) {
-        return;  // 未知 topic 走 RecordUnknownTopic
+        // 未知 topic 走 RecordUnknownTopic
+        return;
     }
     TopicRuntime &runtime = g_topic_runtime[*index];
     const auto now = std::chrono::steady_clock::now();

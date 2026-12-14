@@ -4,9 +4,12 @@
 #include "commander_panel_layout.hpp"
 
 #include "imgui.h"
-#include "app/team_util.hpp"          // WeAreRed
-#include "io/command_actions.hpp"     // 能量机关激活与限频查询
-#include "ui/format_utils.hpp"        // FormatClock
+// WeAreRed
+#include "app/team_util.hpp"
+// 能量机关激活与限频查询
+#include "io/command_actions.hpp"
+// FormatClock
+#include "ui/format_utils.hpp"
 #include "ui/hud_primitives.hpp"
 
 #include <algorithm>
@@ -75,7 +78,8 @@ void DrawKpi(const State &state, ImDrawList *dl, const ImVec2 p, const float wid
 
 void DrawEvents(const State &state, ImDrawList *dl, const ImVec2 p, const float width,
                 const float height, const Colors &c, const float s) {
-    (void) width;  // 事件流按列宽截断暂未启用，保留参数与下方区块对齐
+    // 事件流按列宽截断暂未启用，保留参数与下方区块对齐
+    (void) width;
     std::vector<const LogEntry *> entries;
     entries.reserve(state.system_logs.size() + state.vehicle_logs.size());
     for (const LogEntry &entry : state.system_logs) entries.push_back(&entry);
@@ -122,7 +126,8 @@ RuneActivateUiState g_rune_activate_ui;
 void DrawMechanisms(const State &state, RoboGo::io::MqttClient &mqtt_client,
                     ImDrawList *dl, const ImVec2 p, const float width, const float height,
                     const Colors &c, const float s) {
-    (void) mqtt_client;  // 指令统一走 CommandActions，保留参数以稳定调用点
+    // 指令统一走 CommandActions，保留参数以稳定调用点
+    (void) mqtt_client;
     const ImVec2 q(p.x + width, p.y + height);
     Card(dl, p, q, c, kCardRadius * s, c.surface);
     AddText(dl, ImVec2(p.x + 14.0f * s, p.y + 12.0f * s), c.text2, "关键机制", 10.5f);
@@ -194,7 +199,8 @@ void DrawMechanisms(const State &state, RoboGo::io::MqttClient &mqtt_client,
         const int row = two_columns ? i % rows : i;
         const float x = p.x + 14.0f * s + static_cast<float>(col) * (col_w + col_gap);
         const float y = top + static_cast<float>(row) * row_h;
-        if (y + row_h > list_bottom) continue;  // 单项越界只跳过自己，不阻断另一列
+        // 单项越界只跳过自己，不阻断另一列
+        if (y + row_h > list_bottom) continue;
         KvRow(dl, ImVec2(x, y), col_w, c, labels[i], values[i], s);
     }
 

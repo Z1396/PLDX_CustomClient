@@ -4,12 +4,14 @@
 // [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include "imgui.h"
 // [/pch-split]
-#include "main_window.hpp"  // 引入主窗口头文件（提供 State 类型与 ImGui/ImVec 等依赖）
+// 引入主窗口头文件（提供 State 类型与 ImGui/ImVec 等依赖）
+#include "main_window.hpp"
 /**
  * @brief 绘制当前机器人已激活的 Buff 列表及其剩余时间进度条。
  * @note 思路：遍历 State 中 active_buffs，仅显示与当前 robot_id 匹配的条目。
  */
-void ShowBuffPanel(const State &state);  // state：全局状态（含静态状态与激活 Buff 列表）
+// state：全局状态（含静态状态与激活 Buff 列表）
+void ShowBuffPanel(const State &state);
 
 /**
  * @brief 根据 Buff 类型与等级生成展示名称（如「攻击增益 +1」）。

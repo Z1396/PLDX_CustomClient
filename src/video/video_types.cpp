@@ -211,7 +211,8 @@ std::vector<std::uint8_t> ExtractHevcParameterSets(const std::span<const std::ui
             result.insert(result.end(), frame.begin() + static_cast<std::ptrdiff_t>(start),
                           frame.begin() + static_cast<std::ptrdiff_t>(next));
         }
-        pos = next;  // 下一轮从下一个起始码的 00 00 处重新识别。
+        // 下一轮从下一个起始码的 00 00 处重新识别。
+        pos = next;
     }
     return result;
 }

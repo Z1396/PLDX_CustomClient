@@ -4,10 +4,13 @@
 #include "commander_panel_layout.hpp"
 
 #include "imgui.h"
-#include "app/team_util.hpp"   // WeAreRed
-#include "io/mqtt_client.hpp"  // 链路状态读取
+// WeAreRed
+#include "app/team_util.hpp"
+// 链路状态读取
+#include "io/mqtt_client.hpp"
 #include "ui/hud_primitives.hpp"
-#include "ui/theme.hpp"        // Tint
+// Tint
+#include "ui/theme.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -47,16 +50,19 @@ int DrawModeTabs(ImDrawList *dl, ImVec2 p, float width, float h,
         const ImVec2 mark(a.x + 14.0f * s, p.y + h * 0.5f);
         const ImU32 mark_color = on ? accent : WithAlpha(0xFFFFFFFFu, 60);
         const float r = 3.5f * s;
-        if (i == 0) {  // 哨兵：菱形
+        // 哨兵：菱形
+        if (i == 0) {
             const ImVec2 pts[4] = {
                     ImVec2(mark.x, mark.y - r), ImVec2(mark.x + r, mark.y),
                     ImVec2(mark.x, mark.y + r), ImVec2(mark.x - r, mark.y)};
             dl->AddConvexPolyFilled(pts, 4, mark_color);
-        } else if (i == 1) {  // 飞镖：三角
+        // 飞镖：三角
+        } else if (i == 1) {
             dl->AddTriangleFilled(ImVec2(mark.x, mark.y - r),
                                  ImVec2(mark.x - r, mark.y + r),
                                  ImVec2(mark.x + r, mark.y + r), mark_color);
-        } else {  // 空中：圆点
+        // 空中：圆点
+        } else {
             dl->AddCircleFilled(mark, r, mark_color);
         }
         const ImVec2 label_size = TextSize(kModeThemes[i].name, 11);

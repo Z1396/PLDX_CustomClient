@@ -5,7 +5,8 @@
 #include <messages.pb.h>
 // [/pch-split]
 #include "mqtt/handlers.hpp"
-#include "mqtt/protocol_stats.hpp"  // F3 页最近字段摘要
+// F3 页最近字段摘要
+#include "mqtt/protocol_stats.hpp"
 namespace RoboGo::mqtt {
 
 /**

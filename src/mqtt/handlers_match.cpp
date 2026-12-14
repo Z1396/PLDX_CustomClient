@@ -4,12 +4,18 @@
 #include <messages.pb.h>
 // [/pch-split]
 #include "mqtt/handlers.hpp"
-#include "app/robot_registry.hpp"      // kRobotTypeToSlot：兵种 -> 本地槽位映射
-#include "app/team_util.hpp"           // IsRedRobotId：robot_id 阵营判定单一来源
-#include "logging/logging.hpp"         // SPDLOG_*
-#include "mqtt/event_formatter.hpp"    // Event 文案翻译与顶部提示入队
-#include "mqtt/event_dedup.hpp"        // QoS1 重投去重
-#include "mqtt/protocol_stats.hpp"    // F3 页最近字段摘要
+// kRobotTypeToSlot：兵种 -> 本地槽位映射
+#include "app/robot_registry.hpp"
+// IsRedRobotId：robot_id 阵营判定单一来源
+#include "app/team_util.hpp"
+// SPDLOG_*
+#include "logging/logging.hpp"
+// Event 文案翻译与顶部提示入队
+#include "mqtt/event_formatter.hpp"
+// QoS1 重投去重
+#include "mqtt/event_dedup.hpp"
+// F3 页最近字段摘要
+#include "mqtt/protocol_stats.hpp"
 namespace RoboGo::mqtt {
 
 // 2.2.3 比赛全局状态（5Hz，见协议表 2-1）：局号、比分、阶段、阶段剩余秒数、胜负。
@@ -55,7 +61,8 @@ void HandleGlobalUnitStatus(State &state, std::string_view topic, const std::str
     // 同一份数据驱动左右双方血量面板（弹量只有己方），也是 CustomControl 敌方血量透传的数据源。
     const auto &robot_health = global_unit_status.robot_health();
     const auto update_robot_health = [](RobotStatus &robot, uint32_t health, uint32_t base_max) {
-        robot.health = health;                                  // 血量会因受伤下降，也会因补血上升
+        // 血量会因受伤下降，也会因补血上升
+        robot.health = health;
         // GlobalUnitStatus 只给当前血量：用「规则基础最大血量」兜底，避免客户端中途接入时
         // 把 306/600 画成满血；同时保留观测到的最大值，兼容敌方科技核心升级后的 450/500/600。
         robot.max_health = std::max(robot.max_health, std::max(health, base_max));
@@ -115,14 +122,17 @@ void HandleGlobalUnitStatus(State &state, std::string_view topic, const std::str
     // 步兵 3/4 和哨兵的弹量永远显示 0。部分模拟器会按双方各 4 项（共 8 项）发，两种都兼容。
     const auto &robot_bullets = global_unit_status.robot_bullets();
     const auto robot_bullets_size = robot_bullets.size();
-    const bool bullets_own_side_only = (robot_bullets_size == 4);  // 协议标准口径：只有己方
+    // 协议标准口径：只有己方
+    const bool bullets_own_side_only = (robot_bullets_size == 4);
     const auto half_robot_bullets_size =
             bullets_own_side_only ? robot_bullets_size : robot_bullets_size / 2;
     for (int i = 0; i < static_cast<int>(half_robot_bullets_size); i++) {
-        int index = i;  // 默认认为协议顺序与本地数组一一对应
+        // 默认认为协议顺序与本地数组一一对应
+        int index = i;
         // 每方长度决定兵种编号 -> 槽位的映射；4 项就是 2027 的 1/3/4/7。
         if (half_robot_bullets_size == 4) {
-            index = client_indices_2027[i];  // 2027：1,3,4,7 -> 槽位 0,2,3,6
+            // 2027：1,3,4,7 -> 槽位 0,2,3,6
+            index = client_indices_2027[i];
         } else if (half_robot_bullets_size == 6) {
             // 1 2 3 4 6 7：第 5 项起是 6 号和 7 号，跳过本地 5 号（废弃步兵）槽位
             if (i >= 4) {
@@ -219,8 +229,10 @@ void HandleEvent(State &state, std::string_view topic, const std::string &payloa
     std::snprintf(summary, sizeof(summary), "event_id=%d param=%s",
                   static_cast<int>(event.event_id()), event.param().c_str());
     RecordTopicSummary(topic, summary);
-    AppendSystemLog(state, EventLogLevel(event.event_id()), text);  // 按事件级别着色：摧毁/飞镖/攻击红，控制权/装配琥珀
-    PushEventToast(state, event.event_id(), text);          // 按事件号决定是否弹提示
+    // 按事件级别着色：摧毁/飞镖/攻击红，控制权/装配琥珀
+    AppendSystemLog(state, EventLogLevel(event.event_id()), text);
+    // 按事件号决定是否弹提示
+    PushEventToast(state, event.event_id(), text);
 }
 
 }  // namespace RoboGo::mqtt

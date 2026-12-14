@@ -1,6 +1,6 @@
 // vulkan_texture.hpp：Vulkan 纹理管理器的私有接口。
 // 负责静态纹理（小地图/地形叠层）与 UDP 视频动态纹理环的创建、上传、轮换与销毁；
-// LinuxPlatformBackend 只保留窗口、交换链、帧提交等职责。
+// PlatformBackend 只保留窗口、交换链、帧提交等职责。
 #pragma once
 
 #include <pch.hpp>

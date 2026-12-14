@@ -7,8 +7,10 @@
 #include <messages.pb.h>
 // [/pch-split]
 
-#include "io/mqtt_client.hpp"   // MqttClient：发布 CustomControl 话题
-#include "main_window.hpp"      // State：读取全局单位状态与节流时间戳
+// MqttClient：发布 CustomControl 话题
+#include "io/mqtt_client.hpp"
+// State：读取全局单位状态与节流时间戳
+#include "main_window.hpp"
 // 在到达发布周期时构造并下发 CustomControl；未到周期或数据不足时静默返回。
 // 由主循环每帧调用，函数内部自行节流（默认 100ms）。
 void PublishCustomControlIfDue(State &state, RoboGo::io::MqttClient &mqtt_client);

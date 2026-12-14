@@ -33,7 +33,8 @@ std::atomic<int> g_video_height{0};
 struct StageSamples {
     static constexpr std::uint32_t kCapacity = 256;
     std::array<std::atomic<float>, kCapacity> samples{};
-    std::atomic<std::uint32_t> written{0};  // 单调写计数，用于判断有效样本数
+    // 单调写计数，用于判断有效样本数
+    std::atomic<std::uint32_t> written{0};
 
     void Record(const double milliseconds) {
         const std::uint32_t index = written.fetch_add(1, std::memory_order_relaxed);

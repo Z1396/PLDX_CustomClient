@@ -1,5 +1,5 @@
 [broker] 监听 127.0.0.1:3333，等 RoboGo 连接……
-[broker] TCP 接入 127.0.0.1:39050（等待 CONNECT）
+[broker] TCP 接入 127.0.0.1:44732（等待 CONNECT）
 [broker] CONNECT clientID=selftest -> CONNACK
 [broker] SUBSCRIBE clientID=selftest topic=GameStatus QoS=0
 [broker] SUBSCRIBE clientID=selftest topic=GlobalUnitStatus QoS=0
@@ -11,4 +11,4 @@
 [uplink] 哨兵指令 7 -> 回执成功 姿态=1 强化=False
 [selftest] 上行指令闭环通过（兑换/装配/哨兵回执）
 [selftest] 全部通过
-[broker] 断开 clientID=selftest addr=127.0.0.1:39050
+[broker] 断开 clientID=selftest addr=127.0.0.1:44732

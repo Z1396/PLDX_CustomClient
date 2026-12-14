@@ -6,15 +6,18 @@
 // 接收循环与 MQTT 共用同一 IO 线程；停止时通过关闭 socket 使挂起的异步等待立即出错返回，从而干净退出。
 // 依赖：Boost.Asio（UDP + 协程）、spdlog、RoboGo::logging（网络抓包）。
 // 注意：本文件只声明接口；接收循环实现见 video_stream_receiver.cpp。
-#pragma once  // 头文件包含守卫：防止重复包含
+// 头文件包含守卫：防止重复包含
+#pragma once
 
-#include <pch.hpp>  // 预编译头(PCH)：集中包含常用标准库与第三方库(async_mqtt/Boost.Asio/spdlog 等)
+// 预编译头(PCH)：集中包含常用标准库与第三方库(async_mqtt/Boost.Asio/spdlog 等)
+#include <pch.hpp>
 // [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include <boost/asio.hpp>
 #include <readerwriterqueue.h>
 // [/pch-split]
 
-namespace RoboGo::io {  // 进入网络 IO 命名空间
+// 进入网络 IO 命名空间
+namespace RoboGo::io {
 
     /**
      * @brief RoboGo 的图传 UDP 接收器封装。
@@ -24,14 +27,21 @@ namespace RoboGo::io {  // 进入网络 IO 命名空间
      *        UDP 包的回调）。
      * @note 返回值：无（类类型）。
      */
-    class VideoStreamReceiver {  // 无虚函数、不可拷贝（持有 socket 与协程），仅作为后台服务成员长期存活
-    private:  // 内部状态：socket 句柄、包回调与运行标志，外部无需感知
-        boost::asio::ip::udp::socket socket;  // 用于接收图传 UDP 流的 socket（构造时只绑定执行器，端口在 OpenAndBind 里绑）
-        boost::asio::ip::udp::endpoint listen_endpoint;  // 期望监听的本地地址与端口，断线重绑时复用
-        std::function<void(const uint8_t *data, size_t size)> on_receive_packet;  // 收到数据包后的回调（交给解码器）
-        std::atomic<bool> is_running = true;  // 运行标志，stop() 置 false 退出接收循环
+    // 无虚函数、不可拷贝（持有 socket 与协程），仅作为后台服务成员长期存活
+    class VideoStreamReceiver {
+    // 内部状态：socket 句柄、包回调与运行标志，外部无需感知
+    private:
+        // 用于接收图传 UDP 流的 socket（构造时只绑定执行器，端口在 OpenAndBind 里绑）
+        boost::asio::ip::udp::socket socket;
+        // 期望监听的本地地址与端口，断线重绑时复用
+        boost::asio::ip::udp::endpoint listen_endpoint;
+        // 收到数据包后的回调（交给解码器）
+        std::function<void(const uint8_t *data, size_t size)> on_receive_packet;
+        // 运行标志，stop() 置 false 退出接收循环
+        std::atomic<bool> is_running = true;
 
-    public:  // 对外只暴露"构造即开始收包"和"stop 停止"两个动作
+    // 对外只暴露"构造即开始收包"和"stop 停止"两个动作
+    public:
         /**
          * @brief 构造接收器——尝试绑定 UDP socket，随后启动接收协程循环。
          * @note 思路：用 error_code 版本打开/绑定（端口被占用等失败只记日志、不抛异常，进程照常启动），再 co_spawn 启动 detached 的 receive_loop()
@@ -40,9 +50,12 @@ namespace RoboGo::io {  // 进入网络 IO 命名空间
          *        + 长度），通常接解码器。
          * @note 返回值：无。
          */
-        explicit VideoStreamReceiver(boost::asio::io_context &io_context,  // explicit：禁止隐式转换构造，避免误传端点
-                                     const boost::asio::ip::udp::endpoint &endpoint,  // 监听的本地地址与端口
-                                     const std::function<void(const uint8_t *data, size_t size)> &on_receive_packet);  // 每个 UDP 数据报的消费回调
+        // explicit：禁止隐式转换构造，避免误传端点
+        explicit VideoStreamReceiver(boost::asio::io_context &io_context,
+                                     // 监听的本地地址与端口
+                                     const boost::asio::ip::udp::endpoint &endpoint,
+                                     // 每个 UDP 数据报的消费回调
+                                     const std::function<void(const uint8_t *data, size_t size)> &on_receive_packet);
 
         /**
          * @brief 停止接收器。
@@ -50,9 +63,11 @@ namespace RoboGo::io {  // 进入网络 IO 命名空间
          *        无需额外通知机制。
          * @note 返回值：无。
          */
-        void stop();  // 幂等停止：重复调用仅关闭已关闭的 socket，不会抛异常(使用 error_code 版本)
+        // 幂等停止：重复调用仅关闭已关闭的 socket，不会抛异常(使用 error_code 版本)
+        void stop();
 
-    private:  // 接收循环为内部实现细节，外部只能通过构造/stop 间接驱动
+    // 接收循环为内部实现细节，外部只能通过构造/stop 间接驱动
+    private:
         /**
          * @brief 打开并绑定 UDP socket（全程 error_code，不抛异常）。
          * @return true 表示 socket 已就绪可收包；false 表示绑定失败（端口被占用/权限不足等）。
@@ -66,7 +81,8 @@ namespace RoboGo::io {  // 进入网络 IO 命名空间
          * @note 参数：无（使用类成员）。
          * @return awaitable<void>，由 co_spawn(detached) 驱动，仅在 stop() 时返回。
          */
-        boost::asio::awaitable<void> receive_loop();  // 持续接收 UDP 包的主协程
+        // 持续接收 UDP 包的主协程
+        boost::asio::awaitable<void> receive_loop();
     };
 
 }  // namespace RoboGo::io

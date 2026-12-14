@@ -32,7 +32,8 @@ int main(int argc, char **argv) {
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
 
     auto command = std::make_unique<rm2027::CommonCommand>();
-    command->cmd_type = 3;  // 确认复活
+    // 确认复活
+    command->cmd_type = 3;
     command->param = 0;
     if (!client.send(std::move(command))) {
         std::cout << "[demo] send 失败: " << client.last_error() << '\n';

@@ -1,267 +1,30 @@
-// linux_platform_backend.cpp —— 平台抽象层的 Linux 实现：基于 GLFW 窗口 + Vulkan 设备/交换链/纹理，
-// 实现纹理上传(Vulkan)、交换链重建、游戏输入捕获切换等。
+// linux_platform_backend.cpp：平台后端的对外入口（构造/析构与 PlatformBackend 转发）。
+//
+// Vulkan 初始化、设备与交换链、每帧渲染分别位于 linux_platform_backend_init.cpp /
+// _vulkan*.cpp / _frame.cpp；共享的 Impl 声明在 linux_platform_backend_internal.hpp。
+#include "linux_platform_backend_internal.hpp"
 
-// [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
-#include "imgui.h"
-#ifndef GLFW_INCLUDE_VULKAN
-#define GLFW_INCLUDE_VULKAN  // 让 GLFW 头同时引入 Vulkan 头
-#endif
-#include <GLFW/glfw3.h>
-#include "imgui_impl_glfw.h"
-#include "imgui_impl_vulkan.h"
-// [/pch-split]
-#include "platform/platform_backend.hpp"  // 包含平台后端抽象接口声明（PlatformBackend 基类、TextureView、TextureSlot 等）
-#include "platform/vulkan_texture.hpp"  // 纹理资源管理（图像/视图/显存/上传环）独立模块
-#include "app/imgui_setup.hpp"  // 包含 ImGui 通用初始化与字体加载函数声明
-#include "logging/logging.hpp"  // 包含 spdlog 日志宏，用于输出运行期诊断信息
+namespace RoboGo::platform {
 
-#include <cstdlib>  // std::getenv：检测 WSL/WSLg 环境
-// 在调试版本中开启 Vulkan 调试报告（用于捕获验证层告警/错误）。
-#ifdef _DEBUG
-#define APP_USE_VULKAN_DEBUG_REPORT  // 调试构建下定义该宏，开启 Vulkan 调试报告
-#endif
-
-// 匿名命名空间 —— 仅本编译单元可见的实现细节：视频纹理结构体、LinuxPlatformBackend 类定义及所有 Vulkan/GLFW
-// 辅助工具函数（如扩展查询、内存类型选择、实例/交换链创建等）；不对外暴露，避免污染全局符号。
-namespace {
-
-// WSLg 下 GLFW 会走 Wayland，而 Wayland 不提供服务端装饰：GLFW 只画一圈浅灰边条和标题条，
-// 没有关闭按钮。检测到 WSLg 且 XWayland 可用（DISPLAY 非空）时，在 glfwInit 前强制选 X11，
-// 由 WSLg 提供正常的系统标题栏。非 WSL 环境保持 GLFW 的自动选择，不改变真实 Linux 桌面的行为。
-bool ShouldForceX11ForWsl() {
-    const char *distro = std::getenv("WSL_DISTRO_NAME");
-    const char *interop = std::getenv("WSL_INTEROP");
-    const char *wayland = std::getenv("WAYLAND_DISPLAY");
-    const char *display = std::getenv("DISPLAY");
-    const bool is_wsl = (distro != nullptr && distro[0] != '\0')
-                        || (interop != nullptr && interop[0] != '\0');
-    return is_wsl && wayland != nullptr && wayland[0] != '\0'
-           && display != nullptr && display[0] != '\0';
-}
-
-// LinuxPlatformBackend —— PlatformBackend 的 Linux 实现：GLFW 窗口 + Vulkan，承载所有 Vulkan 资源管理。
-class LinuxPlatformBackend final : public RoboGo::platform::PlatformBackend {
-public:  // 以下为 PlatformBackend 接口的公开实现
     /**
      * @brief 返回本后端的平台标识名称。
      * @note 思路：直接返回编译期字面量 "RoboGo-linux"，用于日志/调试区分当前运行平台。
      * @return C 字符串形式的应用名（静态存储，生命周期安全）。
      */
-    [[nodiscard]] const char *application_name() const override {
-        return "RoboGo-linux";  // 返回 Linux 平台标识字符串，供日志与调试区分运行平台
-    }
-
-    /**
-     * @brief 初始化 Linux 后端（GLFW 窗口、Vulkan 实例/设备、交换链、ImGui 上下文）。
-     * @note 思路：初始化 GLFW、按 DPI 缩放创建无 API 窗口，建立 Vulkan 实例/设备/表面/交换链，最后初始化 ImGui 的 GLFW/Vulkan 后端。
-     */
-    bool Initialize() override {
-        // 设置 GLFW 错误回调并初始化 GLFW 库。
-        // glfwSetErrorCallback：设置 GLFW 全局错误回调函数，用于处理 GLFW 错误。如果触发错误回调，会终止程序执行。
-        glfwSetErrorCallback(GlfwErrorCallback);  // 设置 GLFW 全局错误回调
-        // WSLg 的 Wayland 装饰只有浅灰边条、没有关闭按钮；在 glfwInit 前把平台锁定为 X11。
-        const bool force_x11 = ShouldForceX11ForWsl();
-        if (force_x11) {
-            // glfwInitHint：设置 GLFW 初始化提示，用于指定平台、窗口类型等。
-            // GLFW_PLATFORM_X11：强制 GLFW 使用 X11 平台，而不是 Wayland。
-            glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_X11);
-        }
-        if (!glfwInit()) {  // 初始化 GLFW 库，失败则无法继续
-            SPDLOG_CRITICAL("glfwInit失败");  // 记录 GLFW 初始化失败
-            return false;  // 初始化失败，终止
-        }
-        if (force_x11) {
-            SPDLOG_INFO("检测到 WSLg：已强制 GLFW 使用 X11（XWayland），恢复系统标题栏与关闭按钮");
-        }
-
-        // 告知 GLFW 不使用 OpenGL（由 Vulkan 自行管理图形 API），并按主显示器缩放创建窗口尺寸。
-        glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);  // 告知 GLFW 不使用 OpenGL，图形 API 由 Vulkan 自行管理
-        main_scale_ = ImGui_ImplGlfw_GetContentScaleForMonitor(glfwGetPrimaryMonitor());  // 取主显示器内容缩放，用于窗口与字号
-        window_ = glfwCreateWindow(static_cast<int>(1280 * main_scale_),  // 窗口宽（按缩放换算）
-                                   static_cast<int>(800 * main_scale_),  // 窗口高（按缩放换算）
-                                   "RoboGo",  // 窗口标题
-                                   nullptr,   // 共享窗口，无
-                                   nullptr);  // 指定显示器，无（用默认）
-        if (window_ == nullptr) {  // 检查窗口是否创建成功
-            SPDLOG_CRITICAL("创建GLFW窗口失败");  // 记录窗口创建失败
-            glfwTerminate();  // 终止 GLFW
-            return false;  // 窗口创建失败，终止
-        }
-        if (!glfwVulkanSupported()) {  // 检查当前环境是否提供 Vulkan 支持
-            SPDLOG_CRITICAL("当前环境不支持Vulkan");  // 记录 Vulkan 不可用
-            glfwDestroyWindow(window_);  // 销毁已创建的窗口
-            window_ = nullptr;  // 清空窗口句柄
-            glfwTerminate();  // 终止 GLFW
-            return false;  // 不支持 Vulkan，终止
-        }  // 结束“不支持 Vulkan”分支
-        SPDLOG_INFO("GLFW窗口创建成功 size={}x{} scale={}",  // 记录窗口创建成功的日志
-                    static_cast<int>(1280 * main_scale_),  // 日志参数：窗口宽度（已按缩放换算）
-                    static_cast<int>(800 * main_scale_),  // 日志参数：窗口高度（已按缩放换算）
-                    main_scale_);  // 日志参数：DPI 内容缩放因子
-
-        // 收集 GLFW 要求的 Vulkan 实例扩展，供后续创建 Vulkan 实例使用。
-        ImVector<const char *> extensions;
-        uint32_t extensions_count = 0;  // 输出参数：GLFW 要求的实例扩展数量
-        const char **glfw_extensions = glfwGetRequiredInstanceExtensions(&extensions_count);  // 取 GLFW 必需的实例扩展名列表（含窗口系统集成所需的扩展）
-        for (uint32_t i = 0; i < extensions_count; ++i) {  // 把每个扩展名逐个收集到 ImVector 中
-            extensions.push_back(glfw_extensions[i]);  // 收集当前扩展名
-        }
-
-        // 创建 Vulkan 实例、物理/逻辑设备、描述符池、上传命令池与采样器。
-        SetupVulkan(extensions);  // 创建 Vulkan 实例/设备/描述符池/采样器等核心对象
-
-        // 由 GLFW 窗口创建 Vulkan 表面，并据此建立交换链窗口数据。
-        VkSurfaceKHR surface = VK_NULL_HANDLE;  // 由 GLFW 窗口创建出的 Vulkan 表面
-        VkResult err = glfwCreateWindowSurface(instance_, window_, allocator_, &surface);  // 把窗口挂到 Vulkan 表面
-        CheckVkResult(err);  // 检查表面创建结果
-
-        int width = 0;  // 帧缓冲宽
-        int height = 0;  // 帧缓冲高
-        glfwGetFramebufferSize(window_, &width, &height);  // 查询当前帧缓冲像素尺寸
-        SetupVulkanWindow(surface, width, height);  // 按表面与尺寸建立交换链窗口数据
-
-        // 初始化通用 ImGui 配置，再初始化 GLFW 与 Vulkan 两个 ImGui 后端。
-        RoboGo::app::InitializeCommonImGui(main_scale_);  // 初始化通用 ImGui 样式/配置
-
-        ImGui_ImplGlfw_InitForVulkan(window_, true);  // 初始化 ImGui 的 GLFW 后端（true=安装事件回调）
-        // 组装 Vulkan 后端初始化信息并初始化。
-        ImGui_ImplVulkan_InitInfo init_info = {};  // 组装 ImGui 的 Vulkan 后端初始化信息
-        init_info.Instance = instance_;  // Vulkan 实例
-        init_info.PhysicalDevice = physical_device_;  // 物理设备（GPU）
-        init_info.Device = device_;  // 逻辑设备
-        init_info.QueueFamily = queue_family_;  // 使用的队列族索引
-        init_info.Queue = queue_;  // 图形/呈现队列
-        init_info.DescriptorPool = descriptor_pool_;  // ImGui 描述符池
-        init_info.MinImageCount = min_image_count_;  // 交换链最小图像数
-        init_info.ImageCount = main_window_data_.ImageCount;  // 实际图像数
-        init_info.Allocator = allocator_;  // Vulkan 分配器回调（默认空）
-        init_info.PipelineInfoMain.RenderPass = main_window_data_.RenderPass;  // 渲染通道
-        init_info.PipelineInfoMain.Subpass = 0;  // 子通道索引
-        init_info.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;  // 多重采样 1x（关闭）
-        init_info.CheckVkResultFn = CheckVkResult;  // Vulkan 结果检查回调
-        ImGui_ImplVulkan_Init(&init_info);  // 初始化 ImGui 的 Vulkan 后端
-
-        RoboGo::app::LoadEmbeddedImGuiFont();  // 加载内嵌的 ImGui 字体
-        initialized_ = true;  // 标记后端初始化完成
-        return true;  // 初始化成功
-    }
-
-    /**
-     * @brief 释放 Linux 后端所有资源（纹理、ImGui、Vulkan 设备/窗口、GLFW）。
-     * @note 思路：先解除输入捕获并等待设备空闲，再释放视频纹理与 ImGui，最后清理 Vulkan 与 GLFW。
-     */
-    void Shutdown() override {
-        if (!initialized_) {  // 未初始化则没有需要释放的资源
-            return;  // 提前返回，保证 Shutdown 可重复调用
-        }
-
-        SetGameInputCapture(false);  // 退出输入捕获（恢复鼠标）
-
-        // 等待设备空闲，确保没有在途命令后再释放资源。
-        VkResult err = vkDeviceWaitIdle(device_);  // 阻塞直到设备完成所有命令
-        CheckVkResult(err);  // 检查等待结果
-
-        if (textures_) {
-            textures_->Shutdown();  // 销毁动态纹理环、静态纹理与时间线信号量
-            textures_.reset();  // 释放纹理管理器（必须在 ImGui/Vulkan 销毁前完成）
-        }
-
-        ImGui_ImplVulkan_Shutdown();  // 关闭 ImGui Vulkan 后端
-        ImGui_ImplGlfw_Shutdown();  // 关闭 ImGui GLFW 后端
-        ImGui::DestroyContext();  // 销毁 ImGui 上下文
-
-        CleanupVulkanWindow();  // 销毁交换链窗口数据与表面
-        CleanupVulkan();  // 释放 Vulkan 级资源
-
-        glfwDestroyWindow(window_);  // 销毁 GLFW 窗口
-        window_ = nullptr;  // 清空窗口句柄
-        glfwTerminate();  // 终止 GLFW 库
-        initialized_ = false;  // 复位初始化标志
+    [[nodiscard]] const char *PlatformBackend::Impl::application_name() const {
+        // 返回 Linux 平台标识字符串，供日志与调试区分运行平台
+        return "RoboGo-linux";
     }
 
     /**
      * @brief 处理 GLFW 事件并返回是否继续运行。
      * @note 思路：轮询 GLFW 事件，若窗口被请求关闭则返回 false。
      */
-    [[nodiscard]] bool ProcessEvents() override {
-        glfwPollEvents();  // 处理所有待处理窗口事件
-        return !glfwWindowShouldClose(window_);  // 窗口未请求关闭则继续主循环
-    }
-
-    /**
-     * @brief 开始新的一帧，按需重建交换链并处理窗口最小化暂停。
-     * @note 思路：当帧缓冲尺寸变化或被标记重建时重新创建/调整交换链窗口；窗口最小化则返回 false 跳过本帧。
-     */
-    [[nodiscard]] bool BeginFrame() override {
-        int fb_width = 0;  // 帧缓冲宽
-        int fb_height = 0;  // 帧缓冲高
-        glfwGetFramebufferSize(window_, &fb_width, &fb_height);  // 查询当前帧缓冲尺寸
-        if (fb_width > 0  // 尺寸有效时才可能重建交换链
-            && fb_height > 0  // 高度也必须有效
-            && (swap_chain_rebuild_  // 被标记为需要重建
-                || main_window_data_.Width != fb_width  // 或者窗口宽度发生变化
-                || main_window_data_.Height != fb_height)) {  // 或者窗口高度发生变化
-            ImGui_ImplVulkan_SetMinImageCount(min_image_count_);  // 告知 ImGui 交换链最小图像数，重建时保持一致
-            ImGui_ImplVulkanH_CreateOrResizeWindow(instance_,  // 重建或调整交换链窗口数据（Vulkan 实例）
-                                                  physical_device_,  // 物理设备
-                                                  device_,  // 逻辑设备
-                                                  &main_window_data_,  // 交换链窗口数据结构（表面/交换链/渲染通道都在其中）
-                                                  queue_family_,  // 使用该队列族重建
-                                                  allocator_,  // 内存分配回调
-                                                  fb_width,  // 新的帧缓冲宽度
-                                                  fb_height,  // 新的帧缓冲高度
-                                                  min_image_count_,  // 最小图像数
-                                                  0);  // 额外创建标志 0
-            main_window_data_.FrameIndex = 0;  // 重建后帧索引归零，避免索引越界
-            swap_chain_rebuild_ = false;  // 清除重建标志
-        }
-        if (glfwGetWindowAttrib(window_, GLFW_ICONIFIED) != 0) {  // 窗口被最小化
-            ImGui_ImplGlfw_Sleep(10);  // 暂停 10ms 避免空转
-            return false;  // 本帧跳过渲染
-        }
-
-        ImGui_ImplVulkan_NewFrame();  // 启动 ImGui 的 Vulkan 后端帧（准备描述符与缓冲）
-        ImGui_ImplGlfw_NewFrame();  // 启动 ImGui 的 GLFW 后端帧（采集鼠标键盘输入）
-        ImGui::NewFrame();  // 开始新的 ImGui 逻辑帧（重置绘制列表）
-        return true;  // 本帧可以正常渲染，返回 true
-    }
-
-    /**
-     * @brief 渲染并提交本帧，同时清理颜色为不透明黑。
-     * @param draw_data 当前帧 ImGui 绘制数据。
-     * @note 思路：尺寸非法时直接返回；否则设置清屏色并调用 FrameRender/FramePresent。
-     */
-    void RenderFrame(ImDrawData *draw_data) override {
-        if (draw_data->DisplaySize.x <= 0.0f || draw_data->DisplaySize.y <= 0.0f) {  // 尺寸非法（窗口不可见）
-            return;  // 直接跳过本帧渲染
-        }
-
-        // 清屏色设为不透明黑色（RGBA）。
-        main_window_data_.ClearValue.color.float32[0] = 0.0f;
-        main_window_data_.ClearValue.color.float32[1] = 0.0f;  // 清屏色 G 分量
-        main_window_data_.ClearValue.color.float32[2] = 0.0f;  // 清屏色 B 分量
-        main_window_data_.ClearValue.color.float32[3] = 1.0f;  // 清屏色 A 分量（1.0 表示完全不透明）
-        FrameRender(draw_data);  // 录制并提交本帧渲染命令
-        FramePresent();  // 将完成的帧呈现到屏幕
-    }
-
-    /**
-     * @brief 切换游戏输入捕获模式（隐藏并锁定鼠标）。
-     * @param enabled true 隐藏并锁定光标（游戏操控），false 恢复普通光标。
-     * @note 思路：enabled 为真时把 GLFW 光标模式设为 DISABLED（隐藏并捕获），否则恢复为 NORMAL。
-     */
-    void SetGameInputCapture(const bool enabled) override {
-        if (window_ == nullptr || game_input_captured_ == enabled) {  // 窗口无效或状态未变化时无需处理
-            return;  // 窗口无效或状态已一致，无需处理
-        }
-
-        glfwSetInputMode(window_, GLFW_CURSOR, enabled ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);  // 按开关设置光标模式：DISABLED 隐藏并捕获，NORMAL 恢复普通光标
-        if (enabled) {  // 开启捕获时的日志分支
-            SPDLOG_DEBUG("已启用Linux隐藏并锁定鼠标模式");  // 调试日志：已进入隐藏并锁定鼠标的模式
-        } else {  // 关闭捕获的分支
-            SPDLOG_DEBUG("已恢复Linux鼠标模式");  // 调试日志：已恢复普通鼠标模式
-        }
-        game_input_captured_ = enabled;  // 记录当前捕获状态
+    [[nodiscard]] bool PlatformBackend::Impl::ProcessEvents() {
+        // 处理所有待处理窗口事件
+        glfwPollEvents();
+        // 窗口未请求关闭则继续主循环
+        return !glfwWindowShouldClose(window_);
     }
 
     /**
@@ -270,7 +33,7 @@ public:  // 以下为 PlatformBackend 接口的公开实现
      * @note 思路：UDP/自定义视频走双缓冲动态纹理，小地图走静态纹理。
      * @return true 上传成功，false 槽位不支持或上传失败。
      */
-    [[nodiscard]] bool UploadTexture(const RoboGo::app::TextureSlot slot, const RoboGo::app::VideoFrame &frame) override {
+    [[nodiscard]] bool PlatformBackend::Impl::UploadTexture(const RoboGo::app::TextureSlot slot, const RoboGo::app::VideoFrame &frame) {
         if (slot != RoboGo::app::TextureSlot::UdpVideo) {
             return false;
         }
@@ -283,7 +46,7 @@ public:  // 以下为 PlatformBackend 接口的公开实现
      * @note 思路：静态纹理上传已收敛到 VulkanTextureManager，本后端只做槽位合法性转发。
      * @return true 上传成功，false 槽位不支持或上传失败。
      */
-    [[nodiscard]] bool UploadTexture(const RoboGo::app::TextureSlot slot, const RoboGo::resource::DecodedImage &image) override {
+    [[nodiscard]] bool PlatformBackend::Impl::UploadTexture(const RoboGo::app::TextureSlot slot, const RoboGo::resource::DecodedImage &image) {
         return textures_ && textures_->UploadStaticImage(slot, image);
     }  // 结束 UploadTexture（解码图像重载）
 
@@ -293,497 +56,53 @@ public:  // 以下为 PlatformBackend 接口的公开实现
      * @note 思路：纹理状态由 VulkanTextureManager 维护，本后端只转发查询。
      * @return TextureView（描述符集句柄 + 尺寸）；若无有效纹理返回空视图。
      */
-    [[nodiscard]] RoboGo::app::TextureView GetTextureView(const RoboGo::app::TextureSlot slot) const override {
+    [[nodiscard]] RoboGo::app::TextureView PlatformBackend::Impl::GetTextureView(const RoboGo::app::TextureSlot slot) const {
         return textures_ ? textures_->GetTextureView(slot) : RoboGo::app::TextureView{};
     }
 
-private:  // 以下为内部实现细节，不对外暴露
-    /**
-     * @brief GLFW 错误回调，将 GLFW 报错输出到日志。
-     */
-    static void GlfwErrorCallback(const int error, const char *description) {
-        SPDLOG_ERROR("GLFW错误 code={} description={}", error, description);  // 输出 GLFW 报错
-    }
+PlatformBackend::PlatformBackend() : impl_(std::make_unique<Impl>()) {}
 
-    /**
-     * @brief 检查 Vulkan 调用结果，非成功则记录错误，错误(<0)时直接终止进程。
-     * @param err Vulkan 返回码；VK_SUCCESS 直接返回，非成功记日志，<0（错误）时调用 std::abort 终止。
-     */
-    static void CheckVkResult(const VkResult err) {
-        if (err == VK_SUCCESS) {  // 成功则无需任何处理
-            return;  // 直接返回
-        }
-        SPDLOG_ERROR("Vulkan错误 result={}", static_cast<int>(err));  // 记录非成功返回码
-        if (err < 0) {  // 负值表示致命错误，无法继续运行
-            std::abort();  // 错误级直接终止进程
-        }
-    }
+PlatformBackend::~PlatformBackend() = default;
 
-#ifdef APP_USE_VULKAN_DEBUG_REPORT  // 调试构建下才注册调试报告回调
-    /**
-     * @brief Vulkan 调试报告回调，将验证层/性能告警输出到日志。
-     */
-    static VKAPI_ATTR VkBool32 VKAPI_CALL DebugReportCallback(VkDebugReportFlagsEXT flags,
-                                                              VkDebugReportObjectTypeEXT object_type,  // 出问题的对象类型（图像/缓冲/管线等）
-                                                              uint64_t object,  // 对象句柄的数值
-                                                              size_t location,  // 触发位置
-                                                              int32_t message_code,  // 消息编码
-                                                              const char *layer_prefix,  // 产生消息的层或扩展前缀
-                                                              const char *message,  // 消息正文
-                                                              void *user_data) {  // 用户数据（此处为本后端指针）
-        (void) flags;  // 显式忽略未使用的参数，避免编译告警
-        (void) object_type;  // 忽略对象类型参数
-        (void) object;  // 忽略对象句柄参数
-        (void) location;  // 忽略位置参数
-        (void) message_code;  // 忽略消息码参数
-        (void) layer_prefix;  // 忽略层前缀参数
-        (void) user_data;  // 忽略用户数据参数
-        SPDLOG_WARN("Vulkan调试报告 message={}", message);  // 把校验层/驱动的告警写入日志
-        return VK_FALSE;  // 返回 VK_FALSE 表示不中断引发该消息的 Vulkan 调用
-    }  // 回调必须返回 VK_FALSE，表示不中断调用
-#endif
+const char *PlatformBackend::application_name() const {
+    return impl_->application_name();
+}
 
-    /**
-     * @brief 判断某 Vulkan 扩展是否在给定的扩展属性列表中可用。
-     */
-    [[nodiscard]] static bool IsExtensionAvailable(const ImVector<VkExtensionProperties> &properties, const char *extension) {
-        for (const VkExtensionProperties &property: properties) {  // 遍历可用的扩展属性列表
-            if (strcmp(property.extensionName, extension) == 0) {  // 比较扩展名是否完全一致
-                return true;  // 找到该扩展
-            }
-        }
-        return false;  // 未找到
-    }
+bool PlatformBackend::Initialize() {
+    return impl_->Initialize();
+}
 
-    /**
-     * @brief 创建 Vulkan 实例、物理/逻辑设备、描述符池、纹理上传命令池与采样器。
-     * @param instance_extensions GLFW 要求的实例级扩展列表（会被按需追加校验扩展），以值传递并在内部补充。
-     * @note 思路：枚举可用扩展后创建实例（按需加验证层/可移植位），选取物理设备与队列族，再创建逻辑设备及相关资源。
-     */
-    void SetupVulkan(ImVector<const char *> instance_extensions) {
-        VkResult err;  // Vulkan 调用返回码
+void PlatformBackend::Shutdown() {
+    impl_->Shutdown();
+}
 
-        VkInstanceCreateInfo create_info = {};  // 实例创建信息（清零）
-        create_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;  // 填写结构体类型，Vulkan 依赖它做校验
+bool PlatformBackend::ProcessEvents() {
+    return impl_->ProcessEvents();
+}
 
-        // 在 1.2+ 驱动上启用核心时间线信号量；低版本驱动保持 1.0 API 并回退到围栏等待。
-        uint32_t instance_version = VK_API_VERSION_1_0;
-        auto enumerate_instance_version = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(
-                vkGetInstanceProcAddr(nullptr, "vkEnumerateInstanceVersion"));
-        if (enumerate_instance_version != nullptr) {
-            enumerate_instance_version(&instance_version);
-        }
-        instance_api_version_ = instance_version >= VK_API_VERSION_1_2
-                                        ? VK_API_VERSION_1_2
-                                        : VK_API_VERSION_1_0;
-        VkApplicationInfo application_info = {};
-        application_info.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-        application_info.pApplicationName = "RoboGo";
-        application_info.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
-        application_info.pEngineName = "RoboGo";
-        application_info.engineVersion = VK_MAKE_VERSION(1, 0, 0);
-        application_info.apiVersion = instance_api_version_;
-        create_info.pApplicationInfo = &application_info;
+bool PlatformBackend::BeginFrame() {
+    return impl_->BeginFrame();
+}
 
-        // 枚举实例级扩展，据此补充必要的可选扩展（如属性查询 2、可移植枚举）。
-        uint32_t properties_count = 0;
-        ImVector<VkExtensionProperties> properties;  // 用于存放实例级扩展属性列表
-        vkEnumerateInstanceExtensionProperties(nullptr, &properties_count, nullptr);  // 第一次调用只查询可用扩展的数量
-        properties.resize(properties_count);  // 按数量预分配空间
-        err = vkEnumerateInstanceExtensionProperties(nullptr, &properties_count, properties.Data);  // 第二次调用把扩展属性真正写入缓冲
-        CheckVkResult(err);  // 检查枚举结果
+void PlatformBackend::RenderFrame(ImDrawData *draw_data) {
+    impl_->RenderFrame(draw_data);
+}
 
-        if (IsExtensionAvailable(properties, VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME)) {  // 可用则启用“设备属性查询 2”扩展（后续查询特性需要它）
-            instance_extensions.push_back(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);  // 把它加入启用的扩展列表
-        }
-#ifdef VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME  // 平台相关：可移植性枚举扩展（部分平台的 Vulkan 实现需要）
-        if (IsExtensionAvailable(properties, VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)) {  // 该平台提供此扩展时才启用
-            instance_extensions.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);  // 加入扩展列表
-            create_info.flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;  // 打开可移植设备枚举标志
-        }
-#endif
+void PlatformBackend::SetGameInputCapture(const bool enabled) {
+    impl_->SetGameInputCapture(enabled);
+}
 
-#ifdef APP_USE_VULKAN_DEBUG_REPORT  // 调试构建：启用校验层与调试报告扩展
-        const char *layers[] = {"VK_LAYER_KHRONOS_validation"};  // 要启用的层：Khronos 官方校验层
-        create_info.enabledLayerCount = 1;  // 启用 1 个层
-        create_info.ppEnabledLayerNames = layers;  // 指向层名数组
-        instance_extensions.push_back("VK_EXT_debug_report");  // 追加调试报告扩展，用于接收校验层消息
-#endif
+bool PlatformBackend::UploadTexture(const app::TextureSlot slot, const app::VideoFrame &frame) {
+    return impl_->UploadTexture(slot, frame);
+}
 
-        create_info.enabledExtensionCount = static_cast<uint32_t>(instance_extensions.Size);  // 启用扩展的数量
-        create_info.ppEnabledExtensionNames = instance_extensions.Data;  // 指向扩展名数组
-        // 创建 Vulkan 实例（含前述收集的扩展与验证层）。
-        err = vkCreateInstance(&create_info, allocator_, &instance_);
-        CheckVkResult(err);  // 检查实例创建结果
+bool PlatformBackend::UploadTexture(const app::TextureSlot slot,
+                                    const RoboGo::resource::DecodedImage &image) {
+    return impl_->UploadTexture(slot, image);
+}
 
-#ifdef APP_USE_VULKAN_DEBUG_REPORT  // 调试构建：注册调试报告回调
-        // 通过实例函数指针创建调试报告回调（捕获验证层日志）。
-        auto *create_debug_report_callback =
-                reinterpret_cast<PFN_vkCreateDebugReportCallbackEXT>(vkGetInstanceProcAddr(instance_, "vkCreateDebugReportCallbackEXT"));  // 通过实例函数指针取得扩展函数地址（该扩展不在核心头文件中声明）
-        IM_ASSERT(create_debug_report_callback != nullptr);  // 断言函数地址获取成功
-        VkDebugReportCallbackCreateInfoEXT debug_report_ci = {};  // 调试回调的创建信息（清零）
-        debug_report_ci.sType = VK_STRUCTURE_TYPE_DEBUG_REPORT_CALLBACK_CREATE_INFO_EXT;  // 填写结构体类型
-        debug_report_ci.flags = VK_DEBUG_REPORT_ERROR_BIT_EXT  // 只关心错误级消息
-                                | VK_DEBUG_REPORT_WARNING_BIT_EXT  // 以及警告级消息
-                                | VK_DEBUG_REPORT_PERFORMANCE_WARNING_BIT_EXT;  // 以及性能警告级消息
-        debug_report_ci.pfnCallback = DebugReportCallback;  // 指定回调函数
-        debug_report_ci.pUserData = this;  // 把后端指针作为用户数据传入回调
-        err = create_debug_report_callback(instance_, &debug_report_ci, allocator_, &debug_report_);  // 创建调试报告回调对象
-        CheckVkResult(err);  // 检查创建结果
-#endif
-
-        physical_device_ = ImGui_ImplVulkanH_SelectPhysicalDevice(instance_);  // 由 ImGui 辅助函数选择一块合适的 GPU
-        IM_ASSERT(physical_device_ != VK_NULL_HANDLE);  // 断言确实选中了物理设备
-
-        queue_family_ = ImGui_ImplVulkanH_SelectQueueFamilyIndex(physical_device_);  // 选择同时支持图形与呈现的队列族
-        IM_ASSERT(queue_family_ != static_cast<uint32_t>(-1));  // 断言队列族索引有效
-
-        ImVector<const char *> device_extensions;  // 逻辑设备要启用的扩展列表
-        device_extensions.push_back("VK_KHR_swapchain");  // 交换链支持是呈现所必需的扩展
-#ifdef VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME  // 平台相关：可移植性子集扩展
-        properties_count = 0;  // 复用变量，先清零
-        vkEnumerateDeviceExtensionProperties(physical_device_, nullptr, &properties_count, nullptr);  // 查询设备级扩展数量
-        properties.resize(properties_count);  // 按数量预分配空间
-        vkEnumerateDeviceExtensionProperties(physical_device_, nullptr, &properties_count, properties.Data);  // 把设备扩展属性写入缓冲
-        if (IsExtensionAvailable(properties, VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME)) {  // 设备支持该扩展时才启用
-            device_extensions.push_back(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME);  // 加入设备扩展列表
-        }
-#endif
-
-        // 查询并启用时间线信号量特性（仅 1.2+ 实例 API 可用）。
-        VkPhysicalDeviceTimelineSemaphoreFeatures timeline_features = {};
-        timeline_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES;
-        bool timeline_supported = false;
-        if (instance_api_version_ >= VK_API_VERSION_1_2) {
-            VkPhysicalDeviceFeatures2 features2 = {};
-            features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-            features2.pNext = &timeline_features;
-            vkGetPhysicalDeviceFeatures2(physical_device_, &features2);
-            timeline_supported = timeline_features.timelineSemaphore == VK_TRUE;
-        }
-
-        const float queue_priority[] = {1.0f};  // 队列优先级：单队列取最高
-        VkDeviceQueueCreateInfo queue_info = {};  // 队列创建信息（清零）
-        queue_info.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;  // 填写结构体类型
-        queue_info.queueFamilyIndex = queue_family_;  // 使用前面选定的队列族
-        queue_info.queueCount = 1;  // 只创建一个队列
-        queue_info.pQueuePriorities = queue_priority;  // 指向优先级数组
-
-        VkDeviceCreateInfo device_create_info = {};  // 逻辑设备创建信息（清零）
-        device_create_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;  // 填写结构体类型
-        device_create_info.queueCreateInfoCount = 1;  // 创建 1 个队列
-        device_create_info.pQueueCreateInfos = &queue_info;  // 指向队列创建信息
-        device_create_info.enabledExtensionCount = static_cast<uint32_t>(device_extensions.Size);  // 启用扩展的数量
-        device_create_info.ppEnabledExtensionNames = device_extensions.Data;  // 指向扩展名数组
-        if (timeline_supported) {
-            device_create_info.pNext = &timeline_features;  // 创建设备时同时请求时间线信号量特性
-        }
-        err = vkCreateDevice(physical_device_, &device_create_info, allocator_, &device_);  // 创建逻辑设备
-        CheckVkResult(err);  // 检查创建结果
-        vkGetDeviceQueue(device_, queue_family_, 0, &queue_);  // 取出该队列族第 0 个队列的句柄
-
-        // 创建 ImGui 所需的描述符池（采样图像 + 采样器），允许按需释放描述符集。
-        VkDescriptorPoolSize pool_sizes[] = {
-                {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, IMGUI_IMPL_VULKAN_MINIMUM_SAMPLED_IMAGE_POOL_SIZE},  // 池中预留的“采样图像”描述符数量
-                {VK_DESCRIPTOR_TYPE_SAMPLER, IMGUI_IMPL_VULKAN_MINIMUM_SAMPLER_POOL_SIZE},  // 池中预留的“采样器”描述符数量
-        };
-        VkDescriptorPoolCreateInfo pool_info = {};  // 描述符池创建信息（清零）
-        pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;  // 填写结构体类型
-        pool_info.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;  // 允许单独释放描述符集（纹理销毁时需要归还）
-        pool_info.poolSizeCount = static_cast<uint32_t>(IM_ARRAYSIZE(pool_sizes));  // 池尺寸条目数量
-        pool_info.pPoolSizes = pool_sizes;  // 指向池尺寸数组
-        pool_info.maxSets = 0;  // 最大描述符集数量，下面累加得到
-        for (const auto &pool_size : pool_sizes)  // 遍历各描述符类型的数量
-            pool_info.maxSets += pool_size.descriptorCount;  // 累加得到池可分配的描述符集总数
-        err = vkCreateDescriptorPool(device_, &pool_info, allocator_, &descriptor_pool_);  // 创建描述符池
-        CheckVkResult(err);  // 检查创建结果
-
-        // 创建用于纹理上传的专用命令池（可重置命令缓冲）。
-        VkCommandPoolCreateInfo command_pool_info = {};
-        command_pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;  // 填写结构体类型
-        command_pool_info.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;  // 允许单独重置命令缓冲，便于反复录制上传命令
-        command_pool_info.queueFamilyIndex = queue_family_;  // 命令池归属的队列族
-        err = vkCreateCommandPool(device_, &command_pool_info, allocator_, &texture_upload_command_pool_);  // 创建纹理上传专用的命令池
-        CheckVkResult(err);  // 检查创建结果
-
-        // 创建线性过滤、钳制边缘的视频纹理采样器。
-        VkSamplerCreateInfo sampler_info = {};
-        sampler_info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;  // 填写结构体类型
-        sampler_info.magFilter = VK_FILTER_LINEAR;  // 放大时线性插值，视频缩放更平滑
-        sampler_info.minFilter = VK_FILTER_LINEAR;  // 缩小时同样线性插值
-        sampler_info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;  // Mip 之间线性混合（本纹理只有一级，影响很小）
-        sampler_info.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;  // U 方向越界采样钳制到边缘，避免出现重复内容
-        sampler_info.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;  // V 方向同样钳制
-        sampler_info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;  // W 方向同样钳制
-        sampler_info.minLod = -1000.0f;  // 最小 LOD 设得很小，等价于不做下限限制
-        sampler_info.maxLod = 1000.0f;  // 最大 LOD 设得很大，等价于不做上限限制
-        sampler_info.maxAnisotropy = 1.0f;  // 关闭各向异性过滤
-        err = vkCreateSampler(device_, &sampler_info, allocator_, &video_texture_sampler_);  // 创建视频纹理采样器
-        CheckVkResult(err);  // 检查创建结果
-
-        // 纹理管理独立成模块：图像/视图/显存/上传环/描述符都放在 VulkanTextureManager 内。
-        textures_ = std::make_unique<RoboGo::platform::detail::VulkanTextureManager>(
-                physical_device_, device_, queue_, texture_upload_command_pool_,
-                video_texture_sampler_, allocator_);
-        textures_->Initialize(timeline_supported);
-    }
-
-    /**
-     * @brief 校验表面支持并创建交换链窗口数据（选择表面格式/呈现模式/建立交换链）。
-     * @param surface 由 GLFW 窗口创建的 Vulkan 表面；width/height —— 初始帧缓冲尺寸。
-     * @note 思路：先确认队列族支持该表面，再选择 RGBA 表面格式与 FIFO 呈现模式，最后创建或调整交换链窗口。
-     */
-    void SetupVulkanWindow(const VkSurfaceKHR surface, const int width, const int height) {
-        VkBool32 result = VK_FALSE;  // 表面支持查询结果
-        vkGetPhysicalDeviceSurfaceSupportKHR(physical_device_, queue_family_, surface, &result);  // 查询队列族是否支持该表面
-        if (result != VK_TRUE) {  // 队列族不支持该表面则无法呈现，属于致命错误
-            SPDLOG_CRITICAL("当前GPU不支持Vulkan窗口表面");  // 记录错误日志
-            std::exit(-1);  // 无法补救，直接终止进程
-        }
-
-        // 优先尝试 B8G8R8A8 / R8G8B8A8 等常用格式，配合 sRGB 非线性色彩空间。
-        const VkFormat request_surface_image_format[] = {
-                VK_FORMAT_B8G8R8A8_UNORM,  // 首选 BGRA8（多数桌面平台的交换链原生格式）
-                VK_FORMAT_R8G8B8A8_UNORM,  // 其次 RGBA8
-                VK_FORMAT_B8G8R8_UNORM,  // 再次无 Alpha 的 BGR8
-                VK_FORMAT_R8G8B8_UNORM,  // 最后 RGB8
-        };
-        const VkColorSpaceKHR request_surface_color_space = VK_COLORSPACE_SRGB_NONLINEAR_KHR;  // 期望的 sRGB 非线性色彩空间
-        main_window_data_.Surface = surface;  // 把表面记录到交换链窗口数据
-        main_window_data_.SurfaceFormat = ImGui_ImplVulkanH_SelectSurfaceFormat(  // 由 ImGui 辅助函数从候选中选出实际支持的格式
-                physical_device_,  // 物理设备
-                main_window_data_.Surface,  // 目标表面
-                request_surface_image_format,  // 候选格式数组
-                static_cast<size_t>(IM_ARRAYSIZE(request_surface_image_format)),  // 候选格式数量
-                request_surface_color_space);  // 期望的色彩空间
-
-        // 呈现模式使用 FIFO（垂直同步），创建/调整交换链窗口数据。
-        VkPresentModeKHR present_modes[] = {VK_PRESENT_MODE_FIFO_KHR};  // FIFO 即垂直同步，任何实现都支持，最稳妥
-        main_window_data_.PresentMode = ImGui_ImplVulkanH_SelectPresentMode(  // 选出实际使用的呈现模式
-                physical_device_,  // 物理设备
-                main_window_data_.Surface,  // 目标表面
-                &present_modes[0],  // 候选呈现模式数组
-                IM_ARRAYSIZE(present_modes));  // 候选数量
-
-        ImGui_ImplVulkanH_CreateOrResizeWindow(instance_,  // 首次创建交换链窗口数据（Vulkan 实例）
-                                              physical_device_,  // 物理设备
-                                              device_,  // 逻辑设备
-                                              &main_window_data_,  // 交换链窗口数据结构
-                                              queue_family_,  // 队列族索引
-                                              allocator_,  // 内存分配回调
-                                              width,  // 初始宽度
-                                              height,  // 初始高度
-                                              min_image_count_,  // 最小图像数
-                                              0);  // 额外创建标志 0
-    }
-
-    /**
-     * @brief 销毁交换链窗口数据并销毁 Vulkan 表面。
-     */
-    void CleanupVulkanWindow() {
-        ImGui_ImplVulkanH_DestroyWindow(instance_, device_, &main_window_data_, allocator_);  // 销毁交换链窗口数据
-        if (main_window_data_.Surface != VK_NULL_HANDLE) {  // 表面句柄存在才需要销毁
-            vkDestroySurfaceKHR(instance_, main_window_data_.Surface, allocator_);  // 销毁 Vulkan 表面
-            main_window_data_.Surface = VK_NULL_HANDLE;  // 复位表面句柄
-        }
-    }
-
-    /**
-     * @brief 释放 Vulkan 级资源（描述符池、采样器、命令池、调试回调、设备、实例）。
-     * @note 思路：按创建逆序销毁，调试报告回调经由实例函数指针销毁。
-     */
-    void CleanupVulkan() {
-        vkDestroyDescriptorPool(device_, descriptor_pool_, allocator_);  // 销毁描述符池
-        vkDestroySampler(device_, video_texture_sampler_, allocator_);  // 销毁采样器
-        vkDestroyCommandPool(device_, texture_upload_command_pool_, allocator_);  // 销毁上传命令池
-
-#ifdef APP_USE_VULKAN_DEBUG_REPORT  // 调试构建：销毁调试报告回调
-        auto *destroy_debug_report_callback =  // 声明销毁回调的函数指针变量
-                reinterpret_cast<PFN_vkDestroyDebugReportCallbackEXT>(vkGetInstanceProcAddr(instance_, "vkDestroyDebugReportCallbackEXT"));  // 通过实例函数指针取得扩展销毁函数地址
-        destroy_debug_report_callback(instance_, debug_report_, allocator_);  // 销毁调试报告回调对象
-#endif
-
-        vkDestroyDevice(device_, allocator_);  // 销毁逻辑设备（必须晚于所有由它创建的资源）
-        vkDestroyInstance(instance_, allocator_);  // 销毁 Vulkan 实例，断开与驱动的连接
-    }
-
-    /**
-     * @brief 渲染一帧——获取交换链图像、录制命令缓冲、提交渲染命令。
-     * @param draw_data 当前帧 ImGui 绘制数据。
-     * @note 思路：获取下一图像（过期则标记重建并返回），等待/重置 fence 与命令池，开渲染通道绘制后提交命令。
-     */
-    void FrameRender(ImDrawData *draw_data) {
-        // 取当前信号量，并请求交换链中下一帧可用图像。
-        VkSemaphore image_acquired_semaphore = main_window_data_.FrameSemaphores[main_window_data_.SemaphoreIndex].ImageAcquiredSemaphore;  // 图像获取信号量
-        VkSemaphore render_complete_semaphore = main_window_data_.FrameSemaphores[main_window_data_.SemaphoreIndex].RenderCompleteSemaphore;  // 渲染完成信号量
-        VkResult err = vkAcquireNextImageKHR(device_,  // 向交换链请求一张可用图像
-                                             main_window_data_.Swapchain,  // 目标交换链
-                                             UINT64_MAX,  // 超时时间：无限等待
-                                             image_acquired_semaphore,  // 图像可用时触发该信号量，供后续提交阶段等待
-                                             VK_NULL_HANDLE,  // 不使用围栏，这里依靠信号量做同步
-                                             &main_window_data_.FrameIndex);  // 输出本次取得的图像下标
-        // 交换链过期或次优时标记重建；仅过期则本帧直接返回。
-        if (err == VK_ERROR_OUT_OF_DATE_KHR || err == VK_SUBOPTIMAL_KHR) {
-            swap_chain_rebuild_ = true;  // 标记需要重建交换链
-        }
-        if (err == VK_ERROR_OUT_OF_DATE_KHR) {  // 交换链已过期，本帧无法渲染
-            return;  // 本帧直接返回，等下帧重建后再画
-        }
-        if (err != VK_SUBOPTIMAL_KHR) {  // 次优属于可接受结果，其它错误才需要检查
-            CheckVkResult(err);  // 检查并上报真正的错误
-        }
-
-        ImGui_ImplVulkanH_Frame *frame = &main_window_data_.Frames[main_window_data_.FrameIndex];  // 取当前帧数据（含命令缓冲/围栏/帧缓冲）
-        // 等待该帧的 fence（上一轮渲染完成），再重置以便本帧复用。
-        err = vkWaitForFences(device_, 1, &frame->Fence, VK_TRUE, UINT64_MAX);
-        CheckVkResult(err);  // 检查等待围栏的结果
-        err = vkResetFences(device_, 1, &frame->Fence);  // 复位围栏，允许本帧重新提交时再次发信号
-        CheckVkResult(err);  // 检查复位结果
-
-        // 重置命令池后开始录制一次性命令缓冲。
-        err = vkResetCommandPool(device_, frame->CommandPool, 0);
-        CheckVkResult(err);  // 检查命令池重置结果
-
-        VkCommandBufferBeginInfo begin_info = {};  // 命令缓冲开始信息（清零）
-        begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;  // 填写结构体类型
-        begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;  // 一次性提交：录完立即使用，不重复录制
-        err = vkBeginCommandBuffer(frame->CommandBuffer, &begin_info);  // 开始录制命令缓冲
-        CheckVkResult(err);  // 检查开始结果
-
-        // 配置渲染通道（渲染目标、区域、清屏值）并开/关渲染通道，由 ImGui Vulkan 后端绘制。
-        VkRenderPassBeginInfo render_pass_info = {};
-        render_pass_info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;  // 填写结构体类型
-        render_pass_info.renderPass = main_window_data_.RenderPass;  // 使用交换链窗口的渲染通道
-        render_pass_info.framebuffer = frame->Framebuffer;  // 绑定本帧对应的帧缓冲
-        render_pass_info.renderArea.extent.width = main_window_data_.Width;  // 渲染区域宽度等于窗口宽度
-        render_pass_info.renderArea.extent.height = main_window_data_.Height;  // 渲染区域高度等于窗口高度
-        render_pass_info.clearValueCount = 1;  // 只有一个颜色附件需要清屏
-        render_pass_info.pClearValues = &main_window_data_.ClearValue;  // 指向清屏颜色（前面设为不透明黑）
-        vkCmdBeginRenderPass(frame->CommandBuffer, &render_pass_info, VK_SUBPASS_CONTENTS_INLINE);  // 进入渲染通道，之后的绘制都写入本帧帧缓冲
-
-        ImGui_ImplVulkan_RenderDrawData(draw_data, frame->CommandBuffer);  // 由 ImGui 的 Vulkan 后端录制实际的绘制命令
-        vkCmdEndRenderPass(frame->CommandBuffer);  // 退出渲染通道
-
-        // 提交命令：等待“图像获取”信号；时间线可用时，同时等待本帧视频纹理上传完成。
-        const bool timeline_enabled = textures_ && textures_->timeline_supported();
-        const VkSemaphore timeline_semaphore =
-                timeline_enabled ? textures_->timeline_semaphore() : VK_NULL_HANDLE;
-        VkSemaphore wait_semaphores[2] = {image_acquired_semaphore, timeline_semaphore};
-        VkPipelineStageFlags wait_stages[2] = {
-                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT};
-        uint64_t wait_values[2] = {0, 0};
-        uint32_t wait_count = 1;
-        if (timeline_enabled) {
-            const uint64_t upload_value = textures_->CurrentVideoUploadValue();
-            if (upload_value > 0) {
-                wait_values[1] = upload_value;  // 片元着色器采样前等待上传拷贝完成
-                wait_count = 2;
-            }
-        }
-
-        const uint64_t render_value = timeline_enabled ? textures_->AllocateTimelineValue() : 0;
-        VkSemaphore signal_semaphores[2] = {render_complete_semaphore, timeline_semaphore};
-        uint64_t signal_values[2] = {0, render_value};
-
-        VkTimelineSemaphoreSubmitInfo timeline_submit = {};
-        timeline_submit.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
-        if (timeline_enabled) {
-            timeline_submit.waitSemaphoreValueCount = wait_count;
-            timeline_submit.pWaitSemaphoreValues = wait_values;
-            timeline_submit.signalSemaphoreValueCount = 2;
-            timeline_submit.pSignalSemaphoreValues = signal_values;
-        }
-
-        VkSubmitInfo submit_info = {};  // 提交信息（清零）
-        submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;  // 填写结构体类型
-        submit_info.waitSemaphoreCount = wait_count;  // 等待图像获取（以及可选的上传完成）
-        submit_info.pWaitSemaphores = wait_semaphores;  // 等待信号量数组
-        submit_info.pWaitDstStageMask = wait_stages;  // 各信号量对应的等待阶段
-        submit_info.commandBufferCount = 1;  // 提交 1 个命令缓冲
-        submit_info.pCommandBuffers = &frame->CommandBuffer;  // 指向本帧命令缓冲
-        if (timeline_enabled) {
-            submit_info.signalSemaphoreCount = 2;  // 渲染完成 + 渲染时间线
-            submit_info.pSignalSemaphores = signal_semaphores;  // 信号量数组
-            submit_info.pNext = &timeline_submit;  // 附带时间线等待/信号值
-        } else {
-            submit_info.signalSemaphoreCount = 1;  // 回退路径只发渲染完成信号量
-            submit_info.pSignalSemaphores = &render_complete_semaphore;  // 供呈现阶段等待
-        }
-
-        err = vkEndCommandBuffer(frame->CommandBuffer);
-        CheckVkResult(err);  // 检查录制结果
-        err = vkQueueSubmit(queue_, 1, &submit_info, frame->Fence);  // 提交到队列，GPU 完成时给本帧围栏发信号
-        CheckVkResult(err);  // 检查提交结果
-        if (timeline_enabled) {
-            // 记录本帧渲染值：上传路径复写该槽位前会等待它，保证不再采样旧图像。
-            textures_->RecordVideoRenderValue(render_value);
-        }
-    }
-
-    /**
-     * @brief 将已渲染完成的帧呈现到屏幕，并轮转信号量索引。
-     * @note 思路：若需重建交换链则跳过；否则用“渲染完成”信号量提交呈现，处理过期/次优，并递增 SemaphoreIndex。
-     */
-    void FramePresent() {
-        if (swap_chain_rebuild_) {  // 需要重建交换链时跳过呈现
-            return;  // 直接返回，等下一帧重建后再呈现
-        }
-
-        VkSemaphore render_complete_semaphore = main_window_data_.FrameSemaphores[main_window_data_.SemaphoreIndex].RenderCompleteSemaphore;  // 本帧渲染完成信号量
-        VkPresentInfoKHR present_info = {};  // 呈现信息（清零）
-        present_info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;  // 填写结构体类型
-        present_info.waitSemaphoreCount = 1;  // 呈现前等待 1 个信号量
-        present_info.pWaitSemaphores = &render_complete_semaphore;  // 等待渲染完成信号量
-        present_info.swapchainCount = 1;  // 只呈现 1 个交换链
-        present_info.pSwapchains = &main_window_data_.Swapchain;  // 指向交换链
-        present_info.pImageIndices = &main_window_data_.FrameIndex;  // 要呈现的图像下标
-        VkResult err = vkQueuePresentKHR(queue_, &present_info);  // 提交呈现请求
-        if (err == VK_ERROR_OUT_OF_DATE_KHR || err == VK_SUBOPTIMAL_KHR) {  // 过期或次优都标记需要重建
-            swap_chain_rebuild_ = true;  // 置重建标志
-        }
-        if (err == VK_ERROR_OUT_OF_DATE_KHR) {  // 过期则本帧到此结束
-            return;  // 直接返回
-        }
-        if (err != VK_SUBOPTIMAL_KHR) {  // 非次优的其它错误才需要上报
-            CheckVkResult(err);  // 检查并上报错误
-        }
-        main_window_data_.SemaphoreIndex = (main_window_data_.SemaphoreIndex + 1) % main_window_data_.SemaphoreCount;  // 轮转信号量索引（双缓冲）
-    }
-
-    VkAllocationCallbacks *allocator_ = nullptr;  // Vulkan 内存分配回调，为空表示使用驱动默认分配器
-    uint32_t instance_api_version_ = VK_API_VERSION_1_0;  // 实例实际使用的 API 版本
-    VkInstance instance_ = VK_NULL_HANDLE;  // Vulkan 实例，应用与 Vulkan 驱动的顶层连接句柄
-    VkPhysicalDevice physical_device_ = VK_NULL_HANDLE;  // 选中的物理设备（GPU）
-    VkDevice device_ = VK_NULL_HANDLE;  // 逻辑设备，创建/销毁各类 Vulkan 资源的句柄
-    uint32_t queue_family_ = static_cast<uint32_t>(-1);  // 选中队列族的索引，static_cast<uint32_t>(-1) 表示尚未选定
-    VkQueue queue_ = VK_NULL_HANDLE;  // 图形/呈现队列，用于提交命令缓冲
-    VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;  // 描述符池，分配 ImGui 与视频纹理的描述符集
-    VkCommandPool texture_upload_command_pool_ = VK_NULL_HANDLE;  // 命令池，分配视频纹理上传用的临时命令缓冲
-    VkSampler video_texture_sampler_ = VK_NULL_HANDLE;  // 采样器，定义视频纹理的过滤与寻址方式
-#ifdef APP_USE_VULKAN_DEBUG_REPORT  // 调试构建下才存在调试回调成员
-    VkDebugReportCallbackEXT debug_report_ = VK_NULL_HANDLE;  // 调试报告回调，用于接收验证层的告警与错误
-#endif
-    GLFWwindow *window_ = nullptr;  // GLFW 主窗口句柄
-    ImGui_ImplVulkanH_Window main_window_data_ = {};  // 交换链窗口数据，含表面、交换链、渲染通道与帧缓冲
-    uint32_t min_image_count_ = 2;  // 交换链最小图像数，2 表示双缓冲
-    bool swap_chain_rebuild_ = false;  // 交换链需重建标志，窗口尺寸变化或呈现失败时置位
-    float main_scale_ = 1.0f;  // 主显示器 DPI 内容缩放因子，用于窗口尺寸与字号缩放
-    std::unique_ptr<RoboGo::platform::detail::VulkanTextureManager> textures_;  // 静态纹理与 UDP 动态纹理环管理器
-    bool initialized_ = false;  // 后端已完成 Vulkan/ImGui 初始化并可销毁资源的标志
-    bool game_input_captured_ = false;  // 游戏输入捕获状态，启用时窗口独占键鼠输入
-};
-
-}  // namespace
-
-namespace RoboGo::platform {  // 进入平台命名空间，声明工厂函数
-
-/**
- * @brief 平台后端工厂函数，创建 Linux 平台对应的后端实例。
- * @note 思路：返回基类 unique_ptr 以隐藏具体实现，主程序只依赖本接口。
- */
-std::unique_ptr<PlatformBackend> CreatePlatformBackend() {
-    return std::make_unique<LinuxPlatformBackend>();  // 构造 Linux 后端并以基类指针返回
+app::TextureView PlatformBackend::GetTextureView(const app::TextureSlot slot) const {
+    return impl_->GetTextureView(slot);
 }
 
 }  // namespace RoboGo::platform

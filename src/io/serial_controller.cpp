@@ -14,8 +14,10 @@
 #include <utility>
 // [/pch-split]
 #include "io/serial_controller.hpp"
-#include "logging/logging.hpp"  // SPDLOG_INFO/WARN/ERROR 日志宏
-namespace RoboGo::io {  // 进入网络 IO 命名空间
+// SPDLOG_INFO/WARN/ERROR 日志宏
+#include "logging/logging.hpp"
+// 进入网络 IO 命名空间
+namespace RoboGo::io {
 
 namespace {
 
@@ -36,15 +38,18 @@ std::string DescribeOpenFailure(const std::string &message) {
  */
 std::string BytesToHex(const std::uint8_t *data, const std::size_t bytes, const std::size_t max_bytes) {
     static constexpr char kHexDigits[] = "0123456789ABCDEF";
-    const std::size_t count = bytes < max_bytes ? bytes : max_bytes;  // 实际打印数量
+    // 实际打印数量
+    const std::size_t count = bytes < max_bytes ? bytes : max_bytes;
     std::string text;
     text.reserve(count * 3);
     for (std::size_t i = 0; i < count; ++i) {
         if (!text.empty()) {
             text.push_back(' ');
         }
-        text.push_back(kHexDigits[data[i] >> 4]);        // 高四位
-        text.push_back(kHexDigits[data[i] & 0x0Fu]);     // 低四位
+        // 高四位
+        text.push_back(kHexDigits[data[i] >> 4]);
+        // 低四位
+        text.push_back(kHexDigits[data[i] & 0x0Fu]);
     }
     if (bytes > max_bytes) {
         text += " ...";
@@ -63,43 +68,54 @@ SerialController::SerialController(boost::asio::io_context &io_context,
                                    std::string port_name,
                                    const int baud_rate,
                                    FrameHandler on_frame)
-    : io_context_(io_context),                 // 共用主程序的执行上下文
-      port_name_(std::move(port_name)),        // 端口名
-      baud_rate_(baud_rate),                   // 波特率
-      on_frame_(std::move(on_frame)),          // 帧回调
-      port_(io_context_),                      // 串口绑定同一个 io_context
-      reopen_timer_(io_context_) {}            // 重连定时器同样绑定
+    // 共用主程序的执行上下文
+    : io_context_(io_context),
+      // 端口名
+      port_name_(std::move(port_name)),
+      // 波特率
+      baud_rate_(baud_rate),
+      // 帧回调
+      on_frame_(std::move(on_frame)),
+      // 串口绑定同一个 io_context
+      port_(io_context_),
+      // 重连定时器同样绑定
+      reopen_timer_(io_context_) {}
 
 /**
  * @brief 析构：确保端口关闭、定时器取消。
  */
 SerialController::~SerialController() {
-    Stop();  // 幂等；即使外部忘了停，这里也会兜住
+    // 幂等；即使外部忘了停，这里也会兜住
+    Stop();
 }
 
 /**
  * @brief 启动串口读取。
  */
 void SerialController::Start() {
-    if (running_.exchange(true, std::memory_order_acq_rel)) {  // 已启动则不重复打开
+    // 已启动则不重复打开
+    if (running_.exchange(true, std::memory_order_acq_rel)) {
         return;
     }
     SPDLOG_INFO("串口控制器已启用 port={} baud={}", port_name_, baud_rate_);
-    OpenAndRead();  // 立即尝试打开
+    // 立即尝试打开
+    OpenAndRead();
 }
 
 /**
  * @brief 停止串口读取并关闭端口。
  */
 void SerialController::Stop() {
-    if (!running_.exchange(false, std::memory_order_acq_rel)) {  // 未启动或已停止
+    // 未启动或已停止
+    if (!running_.exchange(false, std::memory_order_acq_rel)) {
         return;
     }
     // 取消可能挂起的重连定时器。
     // 注意：本项目在 pch.hpp 里定义了 BOOST_ASIO_NO_DEPRECATED，带 error_code 的 cancel 重载已被移除，
     // 只能用无参版本；定时器取消不会失败，无需错误处理。
     reopen_timer_.cancel();
-    ClosePort();               // 关闭端口：挂起的 async_read_some 会以 operation_aborted 返回
+    // 关闭端口：挂起的 async_read_some 会以 operation_aborted 返回
+    ClosePort();
     SPDLOG_INFO("串口控制器已停止 port={} frames={} crc_errors={} dropped_bytes={} read_errors={}",
                 port_name_,
                 frame_count_.load(std::memory_order_relaxed),
@@ -126,14 +142,16 @@ bool SerialController::IsOpen() const {
  * @brief 返回端口名（日志/界面展示用）。
  */
 std::string SerialController::PortName() const {
-    return port_name_;  // 构造后不再修改，按值返回无竞争
+    // 构造后不再修改，按值返回无竞争
+    return port_name_;
 }
 
 /**
  * @brief 返回最近一次错误文本。
  */
 std::string SerialController::LastError() const {
-    std::lock_guard<std::mutex> lock(error_mutex_);  // 与 IO 线程写入互斥
+    // 与 IO 线程写入互斥
+    std::lock_guard<std::mutex> lock(error_mutex_);
     return last_error_;
 }
 
@@ -155,7 +173,8 @@ SerialController::Stats SerialController::Snapshot() const {
  */
 void SerialController::EnableRawByteLog(const bool enabled) {
     raw_byte_log_.store(enabled, std::memory_order_relaxed);
-    raw_bytes_logged_.store(0, std::memory_order_relaxed);  // 重新计数，便于换设备后重新观察
+    // 重新计数，便于换设备后重新观察
+    raw_bytes_logged_.store(0, std::memory_order_relaxed);
 }
 
 /**
@@ -164,14 +183,18 @@ void SerialController::EnableRawByteLog(const bool enabled) {
  *       成功后清空解析器（丢弃上一轮可能残留的半帧），最后投递第一次读。
  */
 void SerialController::OpenAndRead() {
-    if (!running_.load(std::memory_order_acquire)) {  // 已被 Stop
+    // 已被 Stop
+    if (!running_.load(std::memory_order_acquire)) {
         return;
     }
 
     boost::system::error_code ec;
-    ClosePort();  // 关掉上次可能没关干净的句柄
-    port_.open(port_name_, ec);  // 打开串口（Linux 下使用 /dev/tty* 设备路径）
-    if (ec) {  // 打开失败：设备未插、COM 号错、被占用
+    // 关掉上次可能没关干净的句柄
+    ClosePort();
+    // 打开串口（Linux 下使用 /dev/tty* 设备路径）
+    port_.open(port_name_, ec);
+    // 打开失败：设备未插、COM 号错、被占用
+    if (ec) {
         const std::string reason = DescribeOpenFailure(ec.message());
         SetLastError(reason);
         // 日志节流：前 3 次用 WARN，之后降为 DEBUG（Release 下整条编译掉）。
@@ -182,7 +205,8 @@ void SerialController::OpenAndRead() {
         } else {
             SPDLOG_DEBUG("串口仍无法打开 port={} error={}", port_name_, reason);
         }
-        ScheduleReopen();  // 安排下一次重试
+        // 安排下一次重试
+        ScheduleReopen();
         return;
     }
 
@@ -200,23 +224,27 @@ void SerialController::OpenAndRead() {
     port_.set_option(boost::asio::serial_port_base::flow_control(
                              boost::asio::serial_port_base::flow_control::none), ec);
 
-    parser_.Clear();  // 新连接从干净状态开始，避免把旧半帧接上去
+    // 新连接从干净状态开始，避免把旧半帧接上去
+    parser_.Clear();
     open_.store(true, std::memory_order_release);
     SetLastError("");
     SPDLOG_INFO("串口已打开 port={} baud={}（8N1，无流控）", port_name_, baud_rate_);
-    DoRead();  // 投递第一次异步读
+    // 投递第一次异步读
+    DoRead();
 }
 
 /**
  * @brief 投递一次异步读。
  */
 void SerialController::DoRead() {
-    if (!running_.load(std::memory_order_acquire) || !port_.is_open()) {  // 已停止或端口已关
+    // 已停止或端口已关
+    if (!running_.load(std::memory_order_acquire) || !port_.is_open()) {
         return;
     }
     port_.async_read_some(boost::asio::buffer(read_buffer_),
                           [this](const boost::system::error_code &ec, const std::size_t bytes) {
-                              HandleRead(ec, bytes);  // 统一在 HandleRead 里处理错误与解析
+                              // 统一在 HandleRead 里处理错误与解析
+                              HandleRead(ec, bytes);
                           });
 }
 
@@ -225,19 +253,23 @@ void SerialController::DoRead() {
  * @param ec 错误码；bytes 本次读到的字节数。
  */
 void SerialController::HandleRead(const boost::system::error_code &ec, const std::size_t bytes) {
-    if (!running_.load(std::memory_order_acquire)) {  // Stop() 主动关闭导致的中断
+    // Stop() 主动关闭导致的中断
+    if (!running_.load(std::memory_order_acquire)) {
         return;
     }
     if (ec) {
-        if (ec == boost::asio::error::operation_aborted) {  // 主动关闭，不算故障
+        // 主动关闭，不算故障
+        if (ec == boost::asio::error::operation_aborted) {
             return;
         }
         read_errors_.fetch_add(1, std::memory_order_relaxed);
         SetLastError(ec.message());
         SPDLOG_WARN("串口读取失败 port={} error={}（{} 秒后重连）",
                     port_name_, ec.message(), kReopenDelay.count() / 1000);
-        ClosePort();       // 关掉坏掉的句柄
-        ScheduleReopen();  // 安排重连
+        // 关掉坏掉的句柄
+        ClosePort();
+        // 安排重连
+        ScheduleReopen();
         return;
     }
 
@@ -251,41 +283,50 @@ void SerialController::HandleRead(const boost::system::error_code &ec, const std
             raw_bytes_logged_.fetch_add(bytes, std::memory_order_relaxed);
         }
 
-        parser_.Push(std::span<const std::uint8_t>(read_buffer_.data(), bytes));  // 喂给增量解析器
+        // 喂给增量解析器
+        parser_.Push(std::span<const std::uint8_t>(read_buffer_.data(), bytes));
         // 把解析器内部计数同步到原子量，UI 线程才能安全读取
         crc_errors_.store(parser_.CrcErrors(), std::memory_order_relaxed);
         dropped_bytes_.store(parser_.DroppedBytes(), std::memory_order_relaxed);
 
         referee::Frame frame;
-        while (parser_.Pop(frame)) {  // 一次读可能包含多帧
+        // 一次读可能包含多帧
+        while (parser_.Pop(frame)) {
             frame_count_.fetch_add(1, std::memory_order_relaxed);
-            if (on_frame_) {  // 回调已注册才分发
+            // 回调已注册才分发
+            if (on_frame_) {
                 on_frame_(frame);
             }
         }
     }
-    DoRead();  // 继续读下一批
+    // 继续读下一批
+    DoRead();
 }
 
 /**
  * @brief 安排一次延迟重连。
  */
 void SerialController::ScheduleReopen() {
-    if (!running_.load(std::memory_order_acquire)) {  // 已停止就不再排
+    // 已停止就不再排
+    if (!running_.load(std::memory_order_acquire)) {
         return;
     }
     reopen_count_.fetch_add(1, std::memory_order_relaxed);
-    reopen_timer_.expires_after(kReopenDelay);  // 2 秒后重试，避免忙等
+    // 2 秒后重试，避免忙等
+    reopen_timer_.expires_after(kReopenDelay);
     reopen_timer_.async_wait([this](const boost::system::error_code &ec) {
-        if (ec || !running_.load(std::memory_order_acquire)) {  // 被取消或已停止
+        // 被取消或已停止
+        if (ec || !running_.load(std::memory_order_acquire)) {
             return;
         }
-        if (reopen_count_.load(std::memory_order_relaxed) <= 3) {  // 只在前几次提示，避免刷屏
+        // 只在前几次提示，避免刷屏
+        if (reopen_count_.load(std::memory_order_relaxed) <= 3) {
             SPDLOG_INFO("串口尝试重连 port={}", port_name_);
         } else {
             SPDLOG_DEBUG("串口仍在重连 port={}", port_name_);
         }
-        OpenAndRead();  // 重新打开
+        // 重新打开
+        OpenAndRead();
     });
 }
 
@@ -297,7 +338,8 @@ void SerialController::ClosePort() {
     open_.store(false, std::memory_order_release);
     boost::system::error_code ec;
     if (port_.is_open()) {
-        port_.close(ec);  // 忽略关闭错误：句柄可能已被系统回收
+        // 忽略关闭错误：句柄可能已被系统回收
+        port_.close(ec);
     }
 }
 

@@ -291,8 +291,10 @@ struct Client::Impl {
 
     std::shared_ptr<boost::asio::io_context> io;
     std::thread thread;
-    std::shared_ptr<MqttAsyncClient> active;  // 受 mutex 保护
-    std::uint32_t failures = 0;               // 仅 IO 线程访问
+    // 受 mutex 保护
+    std::shared_ptr<MqttAsyncClient> active;
+    // 仅 IO 线程访问
+    std::uint32_t failures = 0;
 };
 
 Client::Client(Options options) : impl_(std::make_unique<Impl>(std::move(options))) {}

@@ -6,8 +6,10 @@
 // [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include "imgui.h"
 // [/pch-split]
-#include "main_window.hpp"   // 提供 State 全局状态（比赛阶段、双方单位、日志等）
-#include "io/mqtt_client.hpp"   // 提供 MqttClient，用于下发哨兵/飞镖/地图标记指令
+// 提供 State 全局状态（比赛阶段、双方单位、日志等）
+#include "main_window.hpp"
+// 提供 MqttClient，用于下发哨兵/飞镖/地图标记指令
+#include "io/mqtt_client.hpp"
 /**
  * @brief 绘制全屏综合指挥台。指挥手登录后自动进入；其它身份也可从开局面板打开。
  * @note 参数：state 提供全部比赛数据；mqtt_client 用于下发指令；video_texture_ref/video_size/video_ready 为当前主图传（指挥台里做现场画面预览）

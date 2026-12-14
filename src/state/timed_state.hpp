@@ -19,24 +19,34 @@ namespace RoboGo::state {
 
 enum class DataSource {
     Unknown,
-    Referee,    // 裁判系统 MQTT
-    Operator,   // 本机操作手输入
-    TeamShared, // 队内终端共享
-    Simulator,  // 模拟器/回放
+    // 裁判系统 MQTT
+    Referee,
+    // 本机操作手输入
+    Operator,
+    // 队内终端共享
+    TeamShared,
+    // 模拟器/回放
+    Simulator,
 };
 
 enum class DataValidity {
-    Unknown, // 尚未收到过有效数据
-    Fresh,   // 在超时窗口内
-    Stale,   // 超过超时窗口，但曾有有效数据
-    Lost,    // 链路断开或显式失效
+    // 尚未收到过有效数据
+    Unknown,
+    // 在超时窗口内
+    Fresh,
+    // 超过超时窗口，但曾有有效数据
+    Stale,
+    // 链路断开或显式失效
+    Lost,
 };
 
 struct TopicTiming {
     std::chrono::steady_clock::time_point updated_at{};
     DataSource source = DataSource::Unknown;
-    std::uint64_t revision = 0; // 每次成功更新 +1
-    std::uint64_t count = 0;    // 成功更新次数
+    // 每次成功更新 +1
+    std::uint64_t revision = 0;
+    // 成功更新次数
+    std::uint64_t count = 0;
     bool lost = false;
 };
 

@@ -63,6 +63,8 @@ PACKAGES=(
     libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
     libxkbcommon-dev libwayland-dev wayland-protocols
     zlib1g-dev libx265-dev libnuma-dev nasm libyuv-dev
+    # 编译缓存 + 并行链接器；CMake 会自动检测并启用
+    ccache mold
 )
 
 if [[ "${CHECK_ONLY}" -eq 1 ]]; then
@@ -91,6 +93,14 @@ if command -v g++ >/dev/null 2>&1; then
     [[ "${gcc_ver:-0}" -ge 12 ]] || { err "g++ 仍低于 12（当前 ${gcc_ver}），请确认软件源版本。"; exit 1; }
 fi
 ok "编译器检查通过"
+
+# ccache 默认因为项目使用 PCH 而拒绝缓存；开启 pch_defines,time_macros 后才能命中。
+if command -v ccache >/dev/null 2>&1; then
+    ccache --set-config=sloppiness=pch_defines,time_macros
+    ok "ccache 已配置 PCH 缓存（sloppiness=pch_defines,time_macros）"
+else
+    warn "未安装 ccache：改动后仍可构建，但清理重建/切分支不会命中编译缓存"
+fi
 
 # ---------------------------------------------------------------------------
 # 5. Vulkan 设备（只报告，不阻断）

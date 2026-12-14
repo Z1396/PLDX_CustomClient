@@ -15,19 +15,27 @@ namespace RoboGo::mqtt {
 
 // 单条 topic 的运行期快照。
 struct TopicRuntimeSnapshot {
-    const protocol::MessageMetadata *metadata = nullptr;  // 指向静态元数据，生命周期与程序等长
-    std::uint64_t arrivals = 0;                            // 累计到达次数
-    std::uint64_t parse_failures = 0;                      // 累计解析失败次数
-    std::chrono::steady_clock::time_point last_arrival{};  // 最近到达时刻；默认值表示从未到达
-    double arrival_rate_10s = 0.0;                         // 最近 10 秒平均到达率（次/秒）
-    std::string last_summary;                              // 最近一条消息的关键字段摘要（由 handler 写入）
+    // 指向静态元数据，生命周期与程序等长
+    const protocol::MessageMetadata *metadata = nullptr;
+    // 累计到达次数
+    std::uint64_t arrivals = 0;
+    // 累计解析失败次数
+    std::uint64_t parse_failures = 0;
+    // 最近到达时刻；默认值表示从未到达
+    std::chrono::steady_clock::time_point last_arrival{};
+    // 最近 10 秒平均到达率（次/秒）
+    double arrival_rate_10s = 0.0;
+    // 最近一条消息的关键字段摘要（由 handler 写入）
+    std::string last_summary;
 };
 
 // 调试页所需的一帧统计快照。
 struct ProtocolRuntimeSnapshot {
     std::array<TopicRuntimeSnapshot, protocol::kMessageMetadataCount> topics{};
-    std::uint64_t unknown_topic_count = 0;  // 未匹配到处理函数的消息累计
-    std::string last_unknown_topic;         // 最近一次未知 topic（空表示还没有）
+    // 未匹配到处理函数的消息累计
+    std::uint64_t unknown_topic_count = 0;
+    // 最近一次未知 topic（空表示还没有）
+    std::string last_unknown_topic;
 };
 
 // 记录一条已知下行 topic 到达。未知 topic 由 RecordUnknownTopic 单独记录。

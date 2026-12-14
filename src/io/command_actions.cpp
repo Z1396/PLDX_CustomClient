@@ -8,7 +8,8 @@
 namespace RoboGo::io {
 
 namespace {
-CommandActions g_default_actions;  // UI 线程使用；Bind/Unbind 与主循环同线程
+// UI 线程使用；Bind/Unbind 与主循环同线程
+CommandActions g_default_actions;
 RuneActivateRateLimiter g_rune_limiter;
 }  // namespace
 

@@ -14,11 +14,16 @@ extern "C" {
 namespace RoboGo::video {
 
 struct VideoDecoderConfig {
-    CodecMode codec_mode = CodecMode::Hevc;  // 已批准规格默认 HEVC。
-    bool use_builtin_hevc_param_sets = true; // --no-hevc-param-sets 可关闭兜底。
-    std::string hevc_param_sets_file;        // 非空时优先于内嵌资源；读取失败是配置错误。
-    std::vector<std::uint8_t> injected_hevc_param_sets; // 测试/维护代码直接注入，优先级最高。
-    int software_threads = 0;                // 软解线程数：0=自动（核数一半，2~4），>0 显式指定。
+    // 已批准规格默认 HEVC。
+    CodecMode codec_mode = CodecMode::Hevc;
+    // --no-hevc-param-sets 可关闭兜底。
+    bool use_builtin_hevc_param_sets = true;
+    // 非空时优先于内嵌资源；读取失败是配置错误。
+    std::string hevc_param_sets_file;
+    // 测试/维护代码直接注入，优先级最高。
+    std::vector<std::uint8_t> injected_hevc_param_sets;
+    // 软解线程数：0=自动（核数一半，2~4），>0 显式指定。
+    int software_threads = 0;
 };
 
 class VideoDecoder {

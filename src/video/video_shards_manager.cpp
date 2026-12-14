@@ -221,7 +221,8 @@ bool VideoShardsManager::handle_once() {
     if (!complete) {
         // 长度已够但分片 ID 异常：不再保留，等待后续新帧冲刷，避免永久占槽。
         perf::AddVideoCounter(VideoCounter::BadPackets);
-        reset_frame_shards(frame);  // 包含当前 data，统一由分片映射释放。
+        // 包含当前 data，统一由分片映射释放。
+        reset_frame_shards(frame);
         pending_frames.erase(it);
         return true;
     }

@@ -178,9 +178,12 @@ class CaptureReplayTests(unittest.TestCase):
     def test_parse_filters_mqtt_rx_and_skips_bad_crc(self):
         data = b"RBNCAP1\n" + struct.pack("<II", 2, 0)
         data += _capture_record(1_000_000, 1, 1, "GameStatus", b"\x08\x04")
-        data += _capture_record(1_001_000, 1, 2, "KeyboardMouseControl", b"\x08\x01")  # 上行不回放
-        data += _capture_record(1_002_000, 2, 1, "video-stream", b"\x00" * 8)          # UDP 不回放
-        data += _capture_record(1_003_000, 1, 1, "Event", b"\x08\x09", corrupt_crc=True)  # CRC 损坏
+        # 上行不回放
+        data += _capture_record(1_001_000, 1, 2, "KeyboardMouseControl", b"\x08\x01")
+        # UDP 不回放
+        data += _capture_record(1_002_000, 2, 1, "video-stream", b"\x00" * 8)
+        # CRC 损坏
+        data += _capture_record(1_003_000, 1, 1, "Event", b"\x08\x09", corrupt_crc=True)
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "capture.bin"
             path.write_bytes(data)
@@ -258,7 +261,8 @@ class BrokerIdentityTests(unittest.TestCase):
                     [(item["filter"], item["qos"])
                      for item in snapshot[0]["subscriptions"]],
                     [("GameStatus", 1), ("Event", 0)])
-                sock.sendall(b"\xe0\x00")  # DISCONNECT
+                # DISCONNECT
+                sock.sendall(b"\xe0\x00")
                 sock.close()
                 sock = None
                 self.assertTrue(wait_until(lambda: not broker.client_snapshot()))

@@ -537,7 +537,8 @@ _CAPTURE_VERSION = 2
 _RECORD_MAGIC = b"REC2"
 _CAPTURE_TRANSPORT_MQTT = 1
 _CAPTURE_DIRECTION_RX = 1
-_CAPTURE_BODY_HEADER = struct.Struct("<QBBHHI")  # ts_us / transport / direction / ch / peer / payload
+# ts_us / transport / direction / ch / peer / payload
+_CAPTURE_BODY_HEADER = struct.Struct("<QBBHHI")
 
 
 def read_capture_mqtt(path):
@@ -803,16 +804,26 @@ def msg_game_status(stage: int, countdown: int, elapsed: int, red: int, blue: in
     @note 手写的 protobuf 编码器：字段号必须与 proto/messages.proto 一致，改动后跑 python tools/mock_rm_server.py --selftest 验证。
     """
     return _concat(
-        pb_uint(1, 1),          # current_round 当前局号
-        pb_uint(2, 1),          # total_rounds 总局数
-        pb_uint(3, red),        # red_score
-        pb_uint(4, blue),       # blue_score
-        pb_uint(5, stage),      # current_stage 4=比赛中
-        pb_uint(6, countdown),  # stage_countdown_sec
-        pb_uint(7, elapsed),    # stage_elapsed_sec
-        pb_uint(8, 0),          # is_paused = false
-        pb_uint(9, 255),        # game_result 非结算阶段为 255
-        pb_uint(10, 255),       # end_reason 非结算阶段为 255
+        # current_round 当前局号
+        pb_uint(1, 1),
+        # total_rounds 总局数
+        pb_uint(2, 1),
+        # red_score
+        pb_uint(3, red),
+        # blue_score
+        pb_uint(4, blue),
+        # current_stage 4=比赛中
+        pb_uint(5, stage),
+        # stage_countdown_sec
+        pb_uint(6, countdown),
+        # stage_elapsed_sec
+        pb_uint(7, elapsed),
+        # is_paused = false
+        pb_uint(8, 0),
+        # game_result 非结算阶段为 255
+        pb_uint(9, 255),
+        # end_reason 非结算阶段为 255
+        pb_uint(10, 255),
     )
 
 
@@ -843,22 +854,38 @@ def msg_global_unit_status(sim: dict) -> bytes:
     @note 手写的 protobuf 编码器：字段号必须与 proto/messages.proto 一致，改动后跑 python tools/mock_rm_server.py --selftest 验证。
     """
     return _concat(
-        pb_uint(1, sim["base_ally"]),            # 己方基地血量（2027 上限 10000）
-        pb_uint(2, sim["base_ally_status"]),     # 己方基地状态：0 有 100% 防御增益
-        pb_uint(3, sim["base_ally_ctrl"]),       # 己方基地阵地控制状态（1 己方完全 / 2 对方临时）
-        pb_uint(4, sim["outpost_r"]),            # R 前哨站血量（2027 上限 1000）
-        pb_uint(5, sim["outpost_r_status"]),     # R 前哨阵地控制状态
-        pb_uint(6, sim["base_enemy"]),           # 对方基地血量
-        pb_uint(7, sim["base_enemy_status"]),    # 对方基地状态
-        pb_uint(8, sim["base_enemy_ctrl"]),      # 对方基地阵地控制状态（1 对方完全 / 2 己方临时）
-        pb_uint(9, sim["outpost_b"]),            # B 前哨站血量
-        pb_uint(10, sim["outpost_b_status"]),    # B 前哨阵地控制状态
-        pb_packed_uint(11, sim["robot_health"]),  # 己方 1/3/4/7 + 对方 1/3/4/7
-        pb_packed_uint(12, sim["robot_bullets"]),  # 己方各机器人剩余发弹量
-        pb_uint(13, sim["damage_ally"]),         # 己方累计总伤害
-        pb_uint(14, sim["damage_enemy"]),        # 对方累计总伤害
-        pb_uint(15, sim["cp_ally"]),             # 己方累计控制度（2027 新增）
-        pb_uint(16, sim["cp_enemy"]),            # 对方累计控制度（2027 新增）
+        # 己方基地血量（2027 上限 10000）
+        pb_uint(1, sim["base_ally"]),
+        # 己方基地状态：0 有 100% 防御增益
+        pb_uint(2, sim["base_ally_status"]),
+        # 己方基地阵地控制状态（1 己方完全 / 2 对方临时）
+        pb_uint(3, sim["base_ally_ctrl"]),
+        # R 前哨站血量（2027 上限 1000）
+        pb_uint(4, sim["outpost_r"]),
+        # R 前哨阵地控制状态
+        pb_uint(5, sim["outpost_r_status"]),
+        # 对方基地血量
+        pb_uint(6, sim["base_enemy"]),
+        # 对方基地状态
+        pb_uint(7, sim["base_enemy_status"]),
+        # 对方基地阵地控制状态（1 对方完全 / 2 己方临时）
+        pb_uint(8, sim["base_enemy_ctrl"]),
+        # B 前哨站血量
+        pb_uint(9, sim["outpost_b"]),
+        # B 前哨阵地控制状态
+        pb_uint(10, sim["outpost_b_status"]),
+        # 己方 1/3/4/7 + 对方 1/3/4/7
+        pb_packed_uint(11, sim["robot_health"]),
+        # 己方各机器人剩余发弹量
+        pb_packed_uint(12, sim["robot_bullets"]),
+        # 己方累计总伤害
+        pb_uint(13, sim["damage_ally"]),
+        # 对方累计总伤害
+        pb_uint(14, sim["damage_enemy"]),
+        # 己方累计控制度（2027 新增）
+        pb_uint(15, sim["cp_ally"]),
+        # 对方累计控制度（2027 新增）
+        pb_uint(16, sim["cp_enemy"]),
     )
 
 
@@ -872,10 +899,14 @@ def msg_global_logistics(sim: dict) -> bytes:
     @note 手写的 protobuf 编码器：字段号必须与 proto/messages.proto 一致，改动后跑 python tools/mock_rm_server.py --selftest 验证。
     """
     return _concat(
-        pb_uint(1, sim["economy"]),          # 剩余经济
-        pb_uint(2, sim["economy_total"]),    # 累计总经济
-        pb_uint(3, sim["tech_level"]),      # 科技等级（装配成功后提升）
-        pb_uint(4, sim["encryption_level"]), # 加密等级
+        # 剩余经济
+        pb_uint(1, sim["economy"]),
+        # 累计总经济
+        pb_uint(2, sim["economy_total"]),
+        # 科技等级（装配成功后提升）
+        pb_uint(3, sim["tech_level"]),
+        # 加密等级
+        pb_uint(4, sim["encryption_level"]),
     )
 
 
@@ -891,20 +922,34 @@ def msg_robot_static(sim: dict) -> bytes:
     @note 手写的 protobuf 编码器：字段号必须与 proto/messages.proto 一致，改动后跑 python tools/mock_rm_server.py --selftest 验证。
     """
     return _concat(
-        pb_uint(1, 1),                        # connection_state 已连接
-        pb_uint(2, 0),                        # field_state 已上场
-        pb_uint(3, 1),                        # alive_state 存活
-        pb_uint(4, sim["robot_id"]),          # robot_id（<100 红方，>=100 蓝方）
-        pb_uint(5, sim["robot_type"]),        # robot_type
-        pb_uint(6, sim["performance"]["shooter"]),   # 发射机构性能体系（响应上行指令）
-        pb_uint(7, sim["performance"]["chassis"]),   # 底盘性能体系（响应上行指令）
-        pb_uint(8, 3),                        # 等级
-        pb_uint(9, sim["max_health"]),        # 最大血量
-        pb_uint(10, 400),                     # 最大热量
-        pb_float(11, 40.0),                   # 热量冷却速率
-        pb_uint(12, 80),                      # 最大功率
-        pb_uint(13, 60),                      # 最大缓冲能量
-        pb_uint(14, 0),                       # 最大底盘能量（2027 保留）
+        # connection_state 已连接
+        pb_uint(1, 1),
+        # field_state 已上场
+        pb_uint(2, 0),
+        # alive_state 存活
+        pb_uint(3, 1),
+        # robot_id（<100 红方，>=100 蓝方）
+        pb_uint(4, sim["robot_id"]),
+        # robot_type
+        pb_uint(5, sim["robot_type"]),
+        # 发射机构性能体系（响应上行指令）
+        pb_uint(6, sim["performance"]["shooter"]),
+        # 底盘性能体系（响应上行指令）
+        pb_uint(7, sim["performance"]["chassis"]),
+        # 等级
+        pb_uint(8, 3),
+        # 最大血量
+        pb_uint(9, sim["max_health"]),
+        # 最大热量
+        pb_uint(10, 400),
+        # 热量冷却速率
+        pb_float(11, 40.0),
+        # 最大功率
+        pb_uint(12, 80),
+        # 最大缓冲能量
+        pb_uint(13, 60),
+        # 最大底盘能量（2027 保留）
+        pb_uint(14, 0),
     )
 
 
@@ -921,17 +966,25 @@ def msg_robot_dynamic(sim: dict) -> bytes:
     return _concat(
         pb_uint(1, sim["health"]),
         pb_float(2, sim["heat"]),
-        pb_float(3, 18.5),                    # 上次弹丸射速
-        pb_uint(4, 0),                        # reserved（2027 保留位）
+        # 上次弹丸射速
+        pb_float(3, 18.5),
+        # reserved（2027 保留位）
+        pb_uint(4, 0),
         pb_uint(5, sim["buffer_energy"]),
-        pb_uint(6, 320),                      # 当前经验
-        pb_uint(7, 500),                      # 升级所需经验
+        # 当前经验
+        pb_uint(6, 320),
+        # 升级所需经验
+        pb_uint(7, 500),
         pb_uint(8, sim["fired"]),
         pb_uint(9, sim["ammo"]),
-        pb_uint(10, 0),                       # 是否脱战
-        pb_uint(11, 0),                       # 脱战倒计时
-        pb_uint(12, 1),                       # 可远程补血
-        pb_uint(13, 1),                       # 可远程补弹
+        # 是否脱战
+        pb_uint(10, 0),
+        # 脱战倒计时
+        pb_uint(11, 0),
+        # 可远程补血
+        pb_uint(12, 1),
+        # 可远程补弹
+        pb_uint(13, 1),
     )
 
 
@@ -945,17 +998,28 @@ def msg_robot_module(sim: dict) -> bytes:
     @note 手写的 protobuf 编码器：字段号必须与 proto/messages.proto 一致，改动后跑 python tools/mock_rm_server.py --selftest 验证。
     """
     return _concat(
-        pb_uint(1, 1),    # 电源管理
-        pb_uint(2, 1),    # RFID
-        pb_uint(3, 1),    # 灯条
-        pb_uint(4, 1),    # 17mm 测速
-        pb_uint(5, 0),    # 42mm 测速（重装没装时为 0）
-        pb_uint(6, 1),    # 定位
-        pb_uint(7, 2),    # 装甲：2 = 安装不规范（用来验证角标区分）
-        pb_uint(8, 1),    # 图传
-        pb_uint(9, 1),    # 电容
-        pb_uint(10, 1),   # 主控
-        pb_uint(11, sim["modular_42mm"]),  # 模块化 42mm 装配权限
+        # 电源管理
+        pb_uint(1, 1),
+        # RFID
+        pb_uint(2, 1),
+        # 灯条
+        pb_uint(3, 1),
+        # 17mm 测速
+        pb_uint(4, 1),
+        # 42mm 测速（重装没装时为 0）
+        pb_uint(5, 0),
+        # 定位
+        pb_uint(6, 1),
+        # 装甲：2 = 安装不规范（用来验证角标区分）
+        pb_uint(7, 2),
+        # 图传
+        pb_uint(8, 1),
+        # 电容
+        pb_uint(9, 1),
+        # 主控
+        pb_uint(10, 1),
+        # 模块化 42mm 装配权限
+        pb_uint(11, sim["modular_42mm"]),
     )
 
 
@@ -1001,13 +1065,17 @@ def msg_tech_core(sim: dict) -> bytes:
     @note 手写的 protobuf 编码器：字段号必须与 proto/messages.proto 一致，改动后跑 python tools/mock_rm_server.py --selftest 验证。
     """
     return _concat(
-        pb_uint(1, 4),                       # 最高可选难度
-        pb_uint(2, sim["core_state"]),       # 1 初始位 / 2 运动中 / 3 已到位
+        # 最高可选难度
+        pb_uint(1, 4),
+        # 1 初始位 / 2 运动中 / 3 已到位
+        pb_uint(2, sim["core_state"]),
         pb_uint(3, sim["core_putin"]),
         pb_uint(4, sim["core_move"]),
         pb_uint(5, sim["core_rotate"]),
-        pb_uint(6, 0),                       # 对方核心状态
-        pb_uint(7, sim["core_remain_all"]),  # 四级装配总剩余
+        # 对方核心状态
+        pb_uint(6, 0),
+        # 四级装配总剩余
+        pb_uint(7, sim["core_remain_all"]),
         pb_uint(8, sim["core_remain_step"]),
     )
 
@@ -1099,14 +1167,16 @@ def _sample_polyline(waypoints, points):
     @note 实现要点：`import math`。
     """
     import math
-    cum = [0.0]                                   # 累计弧长表：cum[i] = 到第 i 个航点的距离
+    # 累计弧长表：cum[i] = 到第 i 个航点的距离
+    cum = [0.0]
     for i in range(len(waypoints) - 1):
         cum.append(cum[-1] + math.hypot(waypoints[i + 1][0] - waypoints[i][0],
                                         waypoints[i + 1][1] - waypoints[i][1]))
     total = cum[-1]
     out = []
     for k in range(points + 1):
-        d = total * k / points                    # 目标弧长位置
+        # 目标弧长位置
+        d = total * k / points
         seg = 0
         while seg < len(cum) - 2 and cum[seg + 1] < d:
             seg += 1
@@ -1339,8 +1409,10 @@ class MiniBroker:
         """
         self.host = host
         self.port = port
-        self._clients = []          # 所有已连接客户端 socket
-        self._client_info = {}      # socket -> {addr, client_id, subscriptions, send_lock}
+        # 所有已连接客户端 socket
+        self._clients = []
+        # socket -> {addr, client_id, subscriptions, send_lock}
+        self._client_info = {}
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._ready = threading.Event()
@@ -1512,7 +1584,8 @@ class MiniBroker:
                 packet_type = header >> 4
                 length = _read_remaining_length(client)
                 body = _read_exact(client, length) if length else b""
-                if packet_type == 1:      # CONNECT
+                # CONNECT
+                if packet_type == 1:
                     client_id = ""
                     try:
                         if len(body) >= 2:
@@ -1527,10 +1600,12 @@ class MiniBroker:
                         info = self._client_info.get(client)
                         if info is not None:
                             info["client_id"] = client_id
-                    self._send_locked(client, b"\x20\x02\x00\x00", info)   # CONNACK 接受
+                    # CONNACK 接受
+                    self._send_locked(client, b"\x20\x02\x00\x00", info)
                     client.settimeout(None)
                     print("[broker] CONNECT clientID=%s -> CONNACK" % (client_id or "<empty>"))
-                elif packet_type == 8:    # SUBSCRIBE
+                # SUBSCRIBE
+                elif packet_type == 8:
                     packet_id = body[:2]
                     filters = []
                     subscriptions = []
@@ -1544,7 +1619,8 @@ class MiniBroker:
                         qos = body[pos + topic_len] & 0x03
                         filters.append(topic_filter)
                         subscriptions.append({"filter": topic_filter, "qos": qos})
-                        pos += topic_len + 1   # 跳过 topic 与 QoS 字节
+                        # 跳过 topic 与 QoS 字节
+                        pos += topic_len + 1
                     with self._lock:
                         info = self._client_info.get(client)
                         if info is not None:
@@ -1561,12 +1637,15 @@ class MiniBroker:
                     # 按请求 QoS 授予（本 broker 最多支持 QoS1）；真实 broker 也是逐项返回 granted QoS。
                     granted = bytes(min(item["qos"], 1) for item in subscriptions)
                     suback = b"\x90" + _encode_remaining_length(2 + len(filters)) + packet_id + granted
-                    self._send_locked(client, suback, info)    # SUBACK 逐项回显授予的 QoS
+                    # SUBACK 逐项回显授予的 QoS
+                    self._send_locked(client, suback, info)
                     print("[broker] SUBSCRIBE clientID=%s 共 %d 项 -> SUBACK(granted=%s)"
                           % (client_id or "<unknown>", len(filters), list(granted)))
-                elif packet_type == 12:   # PINGREQ
+                # PINGREQ
+                elif packet_type == 12:
                     self._send_locked(client, b"\xd0\x00", info)
-                elif packet_type == 3:    # 客户端上行 PUBLISH（9 类控制指令）
+                # 客户端上行 PUBLISH（9 类控制指令）
+                elif packet_type == 3:
                     qos = (header >> 1) & 0x03
                     if len(body) >= 2:
                         topic_len = struct.unpack(">H", body[:2])[0]
@@ -1575,14 +1654,17 @@ class MiniBroker:
                         if qos == 1 and len(body) >= pos + 2:
                             packet_id = body[pos:pos + 2]
                             pos += 2
-                            self._send_locked(client, b"\x40\x02" + packet_id, info)   # PUBACK
+                            # PUBACK
+                            self._send_locked(client, b"\x40\x02" + packet_id, info)
                         payload = body[pos:]
                         if self.on_uplink is not None and payload:
                             try:
                                 self.on_uplink(topic, payload)
-                            except Exception as exc:      # 单条指令解析失败不能拖垮 broker
+                            # 单条指令解析失败不能拖垮 broker
+                            except Exception as exc:
                                 print("[broker] 上行指令处理异常 topic=%s: %s" % (topic, exc))
-                elif packet_type == 14:   # DISCONNECT
+                # DISCONNECT
+                elif packet_type == 14:
                     break
         except (ConnectionError, OSError, ValueError):
             pass
@@ -1616,15 +1698,20 @@ def _new_sim(robot_id: int) -> dict:
         "economy_total": 2600,
         "base_ally": 10000,
         "base_enemy": 10000,
-        "base_ally_status": 0,        # 0 = 拥有 100% 防御增益
+        # 0 = 拥有 100% 防御增益
+        "base_ally_status": 0,
         "base_enemy_status": 0,
-        "base_ally_ctrl": 1,          # 1 = 己方完全控制
-        "base_enemy_ctrl": 2,         # 2 = 己方临时控制对方基地（故意做不对称，方便看控制度拆分）
+        # 1 = 己方完全控制
+        "base_ally_ctrl": 1,
+        # 2 = 己方临时控制对方基地（故意做不对称，方便看控制度拆分）
+        "base_enemy_ctrl": 2,
         "outpost_r": 1000,
         "outpost_b": 1000,
-        "outpost_r_status": 1,        # 1 己方完全 / 2 己方临时 / 3 对方临时 / 4 对方完全
+        # 1 己方完全 / 2 己方临时 / 3 对方临时 / 4 对方完全
+        "outpost_r_status": 1,
         "outpost_b_status": 4,
-        "robot_health": [400, 400, 400, 400, 400, 400, 400, 400],   # 己方 1/3/4/7 + 对方 1/3/4/7
+        # 己方 1/3/4/7 + 对方 1/3/4/7
+        "robot_health": [400, 400, 400, 400, 400, 400, 400, 400],
         "robot_bullets": [100, 100, 100, 100],
         "damage_ally": 0,
         "damage_enemy": 0,
@@ -1645,13 +1732,15 @@ def _new_sim(robot_id: int) -> dict:
         "tech_level": 0,
         "encryption_level": 0,
         "penalty_count": 0,
-        "mechanisms": [],                       # [(机制ID, 剩余秒)]，2.2.6
+        # [(机制ID, 剩余秒)]，2.2.6
+        "mechanisms": [],
         "injury": {"total": 0, "collision": 0, "small": 0, "large": 0, "dart": 0,
                    "module": 0, "offline": 0, "penalty": 0, "server": 0, "killer_id": 0},
         "respawn": {"pending": False, "total": 100, "progress": 0,
                     "free": True, "cost": 0, "can_pay": False},
         "position": {"x": 5.0, "y": 12.0, "z": 0.0, "yaw": 90.0},
-        "buffs": [],                            # [(robot_id, type, level, max_time, left_time)]
+        # [(robot_id, type, level, max_time, left_time)]
+        "buffs": [],
         "path_plan": {"intention": 1, "start_x": _PATROL_START_X, "start_y": _PATROL_START_Y,
                       "offset_x": list(_PATROL_OFFSET_X), "offset_y": list(_PATROL_OFFSET_Y),
                       "sender_id": 7},
@@ -1667,8 +1756,10 @@ def _new_sim(robot_id: int) -> dict:
         "sentry": {"posture": 1, "weakened": False, "powered": False},
         "dart": {"target": 1, "open": 0},
         "assembly": {"active": False, "difficulty": 0, "elapsed": 0},
-        "pending_messages": [],                 # 触发式消息待发队列 [(topic, bytes)]
-        "uplink_log": [],                       # 最近收到的上行指令（最多 50 条）
+        # 触发式消息待发队列 [(topic, bytes)]
+        "pending_messages": [],
+        # 最近收到的上行指令（最多 50 条）
+        "uplink_log": [],
     }
 
 
@@ -1974,29 +2065,35 @@ class Scenario:
         operation = field_u(fields, 1)
         difficulty = field_u(fields, 2)
         asm = self.sim["assembly"]
-        if operation == 0:      # 开始兑换：启动装配流程，核心开始运动
+        # 开始兑换：启动装配流程，核心开始运动
+        if operation == 0:
             asm.update({"active": True, "difficulty": difficulty, "elapsed": 0})
             self.sim["core_state"] = 2
             self.sim["core_putin"] = self.sim["core_move"] = self.sim["core_rotate"] = 0
             self.sim["core_remain_all"] = 45
             self.sim["core_remain_step"] = 12
             print("[uplink] 装配开始兑换 难度=%u（重装进入无敌/断电流程）" % difficulty)
-        elif operation == 1:    # 确认装配：完成，授予模块化 42mm 权限
+        # 确认装配：完成，授予模块化 42mm 权限
+        elif operation == 1:
             asm["active"] = False
             self.sim["core_state"] = 1
             self.sim["core_putin"] = self.sim["core_move"] = self.sim["core_rotate"] = 0
             self.sim["core_remain_all"] = self.sim["core_remain_step"] = 0
             self.sim["modular_42mm"] = 1
             self.sim["tech_level"] = max(self.sim["tech_level"], asm["difficulty"])
-            self._queue("Event", msg_event(15, "0"))   # 装配成功
-            self._queue("Event", msg_event(16, ""))    # 成功安装模块化 42mm
+            # 装配成功
+            self._queue("Event", msg_event(15, "0"))
+            # 成功安装模块化 42mm
+            self._queue("Event", msg_event(16, ""))
             print("[uplink] 装配确认完成 难度=%u -> 模块化42mm权限=1" % asm["difficulty"])
-        elif operation == 2:    # 取消装配：回到初始位
+        # 取消装配：回到初始位
+        elif operation == 2:
             asm["active"] = False
             self.sim["core_state"] = 1
             self.sim["core_putin"] = self.sim["core_move"] = self.sim["core_rotate"] = 0
             self.sim["core_remain_all"] = self.sim["core_remain_step"] = 0
-            self._queue("Event", msg_event(15, "6"))   # 主动退出
+            # 主动退出
+            self._queue("Event", msg_event(15, "6"))
             print("[uplink] 装配已取消")
         self._reply_state("TechCoreMotionStateSync", "RobotModuleStatus", "GlobalLogisticsStatus")
 
@@ -2029,7 +2126,8 @@ class Scenario:
         param = field_u(fields, 2)
         sim = self.sim
         # 简化价格表（仅用于演示闭环，不对应真实比赛经济数值）
-        if cmd == 1:                       # 兑换 17mm，param 必须是 10 的倍数
+        # 兑换 17mm，param 必须是 10 的倍数
+        if cmd == 1:
             if param % 10 != 0:
                 print("[uplink] 兑换17mm被拒：param=%u 不是10的倍数" % param)
                 return
@@ -2041,7 +2139,8 @@ class Scenario:
             sim["ammo"] += param
             sim["robot_bullets"][0] += param
             print("[uplink] 兑换17mm +%u 发，-%u 金币" % (param, price))
-        elif cmd == 2:                     # 兑换 42mm
+        # 兑换 42mm
+        elif cmd == 2:
             price = param * 30
             if sim["economy"] < price:
                 print("[uplink] 兑换42mm被拒：金币不足")
@@ -2049,7 +2148,8 @@ class Scenario:
             sim["economy"] -= price
             sim["ammo"] += param
             print("[uplink] 兑换42mm +%u 发，-%u 金币" % (param, price))
-        elif cmd == 3:                     # 确认复活
+        # 确认复活
+        elif cmd == 3:
             r = sim["respawn"]
             if r["pending"] and r["progress"] >= r["total"]:
                 r["pending"] = False
@@ -2058,17 +2158,20 @@ class Scenario:
                 print("[uplink] 确认复活 -> 已复活")
             else:
                 print("[uplink] 确认复活被拒：读条未完成")
-        elif cmd == 4:                     # 兑换立即复活
+        # 兑换立即复活
+        elif cmd == 4:
             sim["health"] = sim["max_health"]
             sim["respawn"]["pending"] = False
             sim["respawn"]["progress"] = 0
             sim["economy"] = max(0, sim["economy"] - 300)
             print("[uplink] 立即复活 -300 金币")
-        elif cmd == 5:                     # 远程补弹
+        # 远程补弹
+        elif cmd == 5:
             sim["ammo"] += 100
             sim["economy"] = max(0, sim["economy"] - 100)
             print("[uplink] 远程补弹 +100 发 -100 金币")
-        elif cmd == 6:                     # 远程回血
+        # 远程回血
+        elif cmd == 6:
             sim["health"] = sim["max_health"]
             sim["economy"] = max(0, sim["economy"] - 200)
             print("[uplink] 远程回血 -200 金币")
@@ -2138,11 +2241,14 @@ class Scenario:
         if cmd in posture_map:
             t["posture"] = posture_map[cmd]
         t["powered"] = cmd in (10, 11, 12)
-        if cmd in (1, 3):      # 补弹
+        # 补弹
+        if cmd in (1, 3):
             self.sim["ammo"] += 50
-        elif cmd in (4, 6):    # 回血 / 复活
+        # 回血 / 复活
+        elif cmd in (4, 6):
             self.sim["health"] = self.sim["max_health"]
-        self._queue("SentryCtrlResult", msg_sentry_ctrl_result(cmd, 0))   # 0 = 成功
+        # 0 = 成功
+        self._queue("SentryCtrlResult", msg_sentry_ctrl_result(cmd, 0))
         self._reply_state("SentryStatusSync", "RobotDynamicStatus")
         print("[uplink] 哨兵指令 %u -> 回执成功 姿态=%u 强化=%s"
               % (cmd, t["posture"], t["powered"]))
@@ -2466,7 +2572,8 @@ def _selftest(host: str, port: int) -> int:
         client = socket.create_connection((host, port), timeout=3)
         # CONNECT：client_id = "selftest"
         cid = b"selftest"
-        variable_header = b"\x00\x04MQTT\x04\x02\x00\x3c"   # 协议名/级别/标志/keepalive
+        # 协议名/级别/标志/keepalive
+        variable_header = b"\x00\x04MQTT\x04\x02\x00\x3c"
         payload = struct.pack(">H", len(cid)) + cid
         body = variable_header + payload
         client.sendall(b"\x10" + _encode_remaining_length(len(body)) + body)
@@ -2478,9 +2585,12 @@ def _selftest(host: str, port: int) -> int:
         topics = [b"GameStatus", b"GlobalUnitStatus"]
         sub_body = b"\x00\x01" + b"".join(struct.pack(">H", len(t)) + t + b"\x00" for t in topics)
         client.sendall(b"\x82" + _encode_remaining_length(len(sub_body)) + sub_body)
-        suback_header = _read_exact(client, 1)[0]          # 固定头首字节应为 0x90
-        suback_length = _read_remaining_length(client)      # 后续长度
-        suback_body = _read_exact(client, suback_length)    # 包标识 + 各主题授予的 QoS
+        # 固定头首字节应为 0x90
+        suback_header = _read_exact(client, 1)[0]
+        # 后续长度
+        suback_length = _read_remaining_length(client)
+        # 包标识 + 各主题授予的 QoS
+        suback_body = _read_exact(client, suback_length)
         if suback_header != 0x90:
             print("[selftest] SUBACK 异常:", hex(suback_header))
             return 1
@@ -2640,7 +2750,8 @@ def main() -> int:
     scenario = None
     if replay is None:
         scenario = Scenario(broker, args.robot_id, send_custom_byte=not args.no_custom_byte)
-        broker.on_uplink = scenario.handle_uplink  # 裁判系统响应上行指令的闭环入口
+        # 裁判系统响应上行指令的闭环入口
+        broker.on_uplink = scenario.handle_uplink
     broker.start()
     if not broker.wait_ready():
         return 1

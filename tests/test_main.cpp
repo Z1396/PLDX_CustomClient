@@ -38,7 +38,8 @@
 #include "io/reconnect_backoff.hpp"
 #include "protocol/message_metadata.hpp"
 #include "protocol/outgoing_validator.hpp"
-#include "io/command_sender.hpp"  // PublishCommand 的唯一出口门禁测试
+// PublishCommand 的唯一出口门禁测试
+#include "io/command_sender.hpp"
 #include "protocol/radar_wire.hpp"
 namespace {
 
@@ -191,15 +192,18 @@ void TestEventText() {
  */
 void TestToastLevels() {
     State state{};
-    RoboGo::mqtt::PushEventToast(state, 2, "outpost destroyed");   // 危急，应入队
+    // 危急，应入队
+    RoboGo::mqtt::PushEventToast(state, 2, "outpost destroyed");
     CheckEq(static_cast<long long>(state.event_toasts.size()), 1, "critical event pushes a toast");
     CheckEq(state.event_toasts.back().level, 2, "critical event level is 2");
 
-    RoboGo::mqtt::PushEventToast(state, 1, "kill");                // 普通，应入队
+    // 普通，应入队
+    RoboGo::mqtt::PushEventToast(state, 1, "kill");
     CheckEq(static_cast<long long>(state.event_toasts.size()), 2, "normal event pushes a toast");
     CheckEq(state.event_toasts.back().level, 0, "normal event level is 0");
 
-    RoboGo::mqtt::PushEventToast(state, 3, "rune activated");      // 纯日志事件，不应入队
+    // 纯日志事件，不应入队
+    RoboGo::mqtt::PushEventToast(state, 3, "rune activated");
     CheckEq(static_cast<long long>(state.event_toasts.size()), 2, "log-only event does not push a toast");
 }
 
@@ -334,20 +338,25 @@ void TestRefereeFrame() {
         return crc;
     };
 
-    for (int value = 0; value < 256; ++value) {  // 全量单字节：查表必须与逐位一致
+    // 全量单字节：查表必须与逐位一致
+    for (int value = 0; value < 256; ++value) {
         const std::uint8_t byte = static_cast<std::uint8_t>(value);
         CheckEq(Crc8(&byte, 1), crc8_ref(&byte, 1, 0xFF), "crc8 table == bitwise");
     }
-    for (int value = 0; value < 256; ++value) {  // 全量单字节：CRC16 同样比对
+    // 全量单字节：CRC16 同样比对
+    for (int value = 0; value < 256; ++value) {
         const std::uint8_t byte = static_cast<std::uint8_t>(value);
         CheckEq(Crc16(&byte, 1), crc16_ref(&byte, 1, 0xFFFF), "crc16 table == bitwise");
     }
 
-    std::array<std::uint8_t, 30> payload{};  // 模拟 0x0302 的 30 字节数据段
+    // 模拟 0x0302 的 30 字节数据段
+    std::array<std::uint8_t, 30> payload{};
     for (std::size_t i = 0; i < payload.size(); ++i) {
-        payload[i] = static_cast<std::uint8_t>(i + 1);  // 用递增序列，便于发现偏移错误
+        // 用递增序列，便于发现偏移错误
+        payload[i] = static_cast<std::uint8_t>(i + 1);
     }
-    const auto bytes = BuildFrame(0x0302, 7, payload);  // 封一帧
+    // 封一帧
+    const auto bytes = BuildFrame(0x0302, 7, payload);
     CheckEq(bytes.size(), static_cast<long long>(kOverhead + payload.size()), "frame size = 9 + payload");
     CheckEq(bytes[0], kSof, "frame starts with SOF");
     CheckEq(bytes[1], payload.size(), "length low byte");
@@ -356,7 +365,8 @@ void TestRefereeFrame() {
     CheckEq(bytes[4], crc8_ref(bytes.data() + 1, 3, 0xFF), "header crc8 matches reference");
 
     FrameParser parser;
-    parser.Push(std::span<const std::uint8_t>(bytes.data(), bytes.size()));  // 整帧喂入
+    // 整帧喂入
+    parser.Push(std::span<const std::uint8_t>(bytes.data(), bytes.size()));
     Frame frame;
     Check(parser.Pop(frame), "whole frame parsed");
     CheckEq(frame.cmd_id, 0x0302, "cmd id");
@@ -366,18 +376,21 @@ void TestRefereeFrame() {
     CheckEq(frame.data[29], payload[29], "payload[29]");
     Check(!parser.Pop(frame), "no extra frame");
 
-    FrameParser chunked;  // 逐字节喂入：模拟串口半包
+    // 逐字节喂入：模拟串口半包
+    FrameParser chunked;
     for (std::size_t i = 0; i < bytes.size(); ++i) {
         chunked.Push(std::span<const std::uint8_t>(&bytes[i], 1));
     }
     Check(chunked.Pop(frame), "frame parsed from 1-byte chunks");
     CheckEq(frame.cmd_id, 0x0302, "chunked cmd id");
 
-    FrameParser resync;  // 噪声 + 坏帧 + 好帧：必须能自己恢复
+    // 噪声 + 坏帧 + 好帧：必须能自己恢复
+    FrameParser resync;
     const std::array<std::uint8_t, 3> noise{0x00, 0x11, 0x22};
     resync.Push(std::span<const std::uint8_t>(noise.data(), noise.size()));
     auto broken = bytes;
-    broken.back() ^= 0xFFu;  // 破坏 CRC16
+    // 破坏 CRC16
+    broken.back() ^= 0xFFu;
     resync.Push(std::span<const std::uint8_t>(broken.data(), broken.size()));
     Check(!resync.Pop(frame), "broken frame rejected");
     Check(resync.CrcErrors() >= 1, "crc error counted");
@@ -395,12 +408,16 @@ void TestRefereeFrame() {
 void TestControllerInput() {
     using namespace RoboGo::io::controller;
 
-    std::array<std::uint8_t, 30> payload{};  // 30 字节默认布局
-    payload[0] = 0xE8;  // axis_x = 1000
+    // 30 字节默认布局
+    std::array<std::uint8_t, 30> payload{};
+    // axis_x = 1000
+    payload[0] = 0xE8;
     payload[1] = 0x03;
-    payload[2] = 0x18;  // axis_y = -1000 (0xFC18)
+    // axis_y = -1000 (0xFC18)
+    payload[2] = 0x18;
     payload[3] = 0xFC;
-    payload[6] = 0x03;  // buttons = bit0 | bit1
+    // buttons = bit0 | bit1
+    payload[6] = 0x03;
     payload[7] = 0x00;
 
     const auto state = DecodeDefaultLayout(std::span<const std::uint8_t>(payload.data(), payload.size()));
@@ -416,7 +433,8 @@ void TestControllerInput() {
     CheckEq(MapButtons(static_cast<std::uint16_t>(1u << 2)).keyboard_bits, 1u << 4, "map: bit2 -> Shift");
     CheckEq(MapButtons(static_cast<std::uint16_t>(1u << 8)).keyboard_bits, 1u << 0, "map: bit8 -> W");
 
-    std::array<std::uint8_t, 4> too_short{};  // 长度不足：必须拒绝，不能越界读
+    // 长度不足：必须拒绝，不能越界读
+    std::array<std::uint8_t, 4> too_short{};
     Check(!DecodeDefaultLayout(std::span<const std::uint8_t>(too_short.data(), too_short.size())).valid,
           "decode: short payload rejected");
 
@@ -578,7 +596,8 @@ void TestRadarWireFormats() {
     // 非 packed varint 兼容路径：字段 1 wire type 0，逐值重复 24 次。
     std::string unpacked;
     for (std::uint32_t value = 1; value <= 24; ++value) {
-        unpacked.push_back(0x08);  // field 1, wire type 0
+        // field 1, wire type 0
+        unpacked.push_back(0x08);
         unpacked.push_back(static_cast<char>(value));
     }
     RadarInfoToClient unpacked_decoded;
@@ -613,14 +632,16 @@ void TestRadarWireFormats() {
 
     // 字段号 2：必须拒绝。
     std::string wrong_field;
-    wrong_field.push_back(0x12);  // field 2, wire type 2
+    // field 2, wire type 2
+    wrong_field.push_back(0x12);
     wrong_field.push_back(0x00);
     Check(!DecodeFlatRadarPayload(wrong_field, scratch).has_value(),
           "radar flat: field number other than 1 rejected");
 
     // wire type 5（fixed32）：不支持。
     std::string wrong_wire;
-    wrong_wire.push_back(0x0D);  // field 1, wire type 5
+    // field 1, wire type 5
+    wrong_wire.push_back(0x0D);
     Check(!DecodeFlatRadarPayload(wrong_wire, scratch).has_value(),
           "radar flat: unsupported wire type rejected");
 

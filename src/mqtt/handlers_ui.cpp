@@ -5,12 +5,16 @@
 #include <messages.pb.h>
 // [/pch-split]
 #include "mqtt/handlers.hpp"
-#include "mqtt/protocol_stats.hpp"  // F3 页最近字段摘要
-#include "io/command_service.hpp"   // 哨兵指令回执关联
-#include <ranges>  // std::ranges::find_if（Buff 原地续期查找）
+// F3 页最近字段摘要
+#include "mqtt/protocol_stats.hpp"
+// 哨兵指令回执关联
+#include "io/command_service.hpp"
+// std::ranges::find_if（Buff 原地续期查找）
+#include <ranges>
 
 #include "logging/logging.hpp"
-#include "protocol/radar_wire.hpp"  // 雷达 flat 手写解析（nested 仍走 ParseInto）
+// 雷达 flat 手写解析（nested 仍走 ParseInto）
+#include "protocol/radar_wire.hpp"
 namespace RoboGo::mqtt {
 
 /**
@@ -39,7 +43,8 @@ void HandleBuff(State &state, std::string_view topic, const std::string &payload
     RecordTopicSummary(topic, summary);
     BuffWithTimestamp buff_entry;
     buff_entry.buff = buff;
-    buff_entry.update_time = std::chrono::steady_clock::now();  // 本地接收时刻，供 UpdateState 做过期判定
+    // 本地接收时刻，供 UpdateState 做过期判定
+    buff_entry.update_time = std::chrono::steady_clock::now();
 
     auto it = std::ranges::find_if(state.active_buffs, [&buff](const BuffWithTimestamp &existing) {
         // 同一机器人 + 同一 Buff 类型视为「同一条」，应原地刷新而不是新增。
@@ -47,7 +52,8 @@ void HandleBuff(State &state, std::string_view topic, const std::string &payload
     });
     if (it != state.active_buffs.end()) {
         it->buff = buff;
-        it->update_time = buff_entry.update_time;  // 重置过期倒计时
+        // 重置过期倒计时
+        it->update_time = buff_entry.update_time;
         SPDLOG_INFO("更新Buff robot_id={} buff_type={} left_time={}",
                     buff.robot_id(), buff.buff_type(), buff.buff_left_time());
         return;
@@ -106,7 +112,8 @@ void HandlePenaltyInfo(State &state, std::string_view topic, const std::string &
     const std::string text = penalty_name + ", 受罚效果时长" + std::to_string(penalty_effect_sec) + "秒";
 
     if (penalty_effect_sec > 0) {
-        AppendSystemLog(state, 1, text);  // 判罚日志标记为 WARNING 级
+        // 判罚日志标记为 WARNING 级
+        AppendSystemLog(state, 1, text);
     } else {
         // 时长为 0 表示「没有实际受罚效果」，常见于发送端整轮广播默认值：不占操作手视线，只留终端记录。
         SPDLOG_DEBUG("收到无实际效果的判罚消息，已忽略: {}", text);

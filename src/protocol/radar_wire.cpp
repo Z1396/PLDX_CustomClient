@@ -6,10 +6,14 @@
 namespace RoboGo::protocol {
 namespace {
 
-constexpr std::uint32_t kRadarFieldNumber = 1;   // 雷达载荷唯一字段号
-constexpr std::uint32_t kWireTypeVarint = 0;     // 兼容非 packed varint
-constexpr std::uint32_t kWireTypeLengthDelimited = 2;  // packed repeated
-constexpr std::size_t kMaxFlatValues = kRadarTargetCount * kRadarValuesPerTarget;  // 24
+// 雷达载荷唯一字段号
+constexpr std::uint32_t kRadarFieldNumber = 1;
+// 兼容非 packed varint
+constexpr std::uint32_t kWireTypeVarint = 0;
+// packed repeated
+constexpr std::uint32_t kWireTypeLengthDelimited = 2;
+// 24
+constexpr std::size_t kMaxFlatValues = kRadarTargetCount * kRadarValuesPerTarget;
 
 // 读取一个 uint32 varint；拒绝截断、超过 5 字节以及第 5 字节超出 uint32 范围的情况。
 [[nodiscard]] std::expected<std::uint32_t, RadarWireError> ReadVarint(

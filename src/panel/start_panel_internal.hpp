@@ -9,7 +9,8 @@
 #include "io/mqtt_client.hpp"
 #include "main_window.hpp"
 #include "panel/panel_layout.hpp"
-#include "ui/theme.hpp"  // kRadiusControl
+// kRadiusControl
+#include "ui/theme.hpp"
 
 namespace RoboGo::panel::detail {
 
@@ -70,8 +71,10 @@ struct ButtonFeedback {
 };
 
 struct TeamRobotSelectionState {
-    int selected_team = 0;   // 0=红队，1=蓝队
-    int selected_robot = 0;  // kLoginRobotNames 下标
+    // 0=红队，1=蓝队
+    int selected_team = 0;
+    // kLoginRobotNames 下标
+    int selected_robot = 0;
 };
 
 struct MqttServerAddressState {
@@ -154,6 +157,7 @@ inline const ButtonStyle kLogoutButtonStyle = {
 TeamRobotSelectionState &GetTeamRobotSelectionState();
 MqttServerAddressState &GetMqttServerAddressState(RoboGo::io::MqttClient &mqtt_client);
 const char *GetLoginConnectionStateText(RoboGo::io::MqttClient::ConnectionState connection_state);
+ImVec4 GetLoginConnectionStateColor(RoboGo::io::MqttClient::ConnectionState connection_state);
 std::string TrimAsciiWhitespace(std::string_view text);
 bool ParseMqttServerEndpoint(const std::string &input, std::string &host, std::string &port,
                              std::string &error_message);
@@ -167,7 +171,7 @@ void ShowLogoutPanel(RoboGo::io::MqttClient &mqtt_client);
 void ShowTeamRobotSelection(RoboGo::io::MqttClient &mqtt_client);
 void ApplyDevAutoLogin(RoboGo::io::MqttClient &mqtt_client);
 
-// 弹药/飞镖/性能面板状态（定义在 start_panel_login.cpp，供 start_panel.cpp 使用）。
+// 弹药/飞镖/性能面板状态与选择控件（定义在 start_panel_login_state.cpp，供 start_panel.cpp 使用）。
 AmmoPanelState &GetAmmoPanelState();
 DartPanelState &GetDartPanelState(const State &state);
 PerformancePanelState &GetPerformancePanelState(const State &state);
@@ -176,9 +180,45 @@ bool ShowLabeledRadioPair(const char *label, float first_option_x, float second_
                           const char *first_option_label, uint32_t first_value,
                           const char *second_option_label, uint32_t second_value,
                           uint32_t &selected_value);
+bool ShowCompactSelectionButton(const char *label, bool is_selected, const ButtonStyle &selected_style,
+                                const ImVec2 &size);
 
 // 装配浮层（定义在 start_panel_assembly.cpp）。
 AssemblyPanelState &GetAssemblyPanelState();
 bool ShowAssemblyOverlayImpl(const State &state, RoboGo::io::MqttClient &mqtt_client);
+
+// 按钮/经济反馈（定义在 start_panel_common.cpp）。
+bool ButtonWithTooltip(const char *label, const std::string &valid_tooltip,
+                       const char *disable_reason);
+void IntegerInputText(const char *label, std::string *str, bool *is_valid, long long *value);
+ButtonFeedback MakeDisabledFeedback(const char *reason);
+ButtonFeedback MakePriceFeedback(uint32_t price);
+ButtonFeedback GetEconomyFeedback(const State &state, uint32_t price);
+ButtonFeedback GetAmmoExchangeFeedback(const State &state, bool is_valid_ammo, long long ammo,
+                                       bool is_hero);
+ButtonFeedback GetRemoteAmmoExchangeFeedback(const State &state, bool is_valid_ammo,
+                                             long long ammo, bool is_hero);
+ButtonFeedback GetRecoverFeedback(const State &state);
+ButtonFeedback GetConfirmReviveFeedback(const State &state);
+ButtonFeedback GetInstantReviveFeedback(const State &state);
+ButtonFeedback GetDartLaunchFeedback(const State &state);
+
+// 赛前指令面板（定义在 start_panel_sections.cpp / start_panel_rows.cpp）。
+void ShowDartPanel(const State &state, float panel_width);
+void ShowDartRow(const State &state, bool show_dart_panel);
+void ShowSentryPanel(const State &state, float panel_width);
+void ShowSentryRow(const State &state, const StartPanelVisibility &visibility);
+void ShowAmmoPanel(const State &state, float panel_width, bool is_hero);
+void ShowAssemblyPanel(const State &state, float panel_width);
+void ShowRecoverPanel(const State &state, float panel_width);
+void ShowRevivePanel(const State &state, float panel_width);
+void ShowMarkerPanel(float panel_width);
+void ShowPerformancePanel(const State &state, float panel_width, bool is_hero,
+                          bool show_robot_performance_options,
+                          bool show_sentry_performance_option);
+void ShowAmmoAssemblyDeployRow(const State &state, const StartPanelVisibility &visibility);
+void ShowRecoverReviveRow(const State &state, const StartPanelVisibility &visibility);
+void ShowMarkerPerformanceRow(const State &state, const StartPanelVisibility &visibility);
+bool ShowVideoInvertRow(bool udp_video_inverted);
 
 }  // namespace RoboGo::panel::detail

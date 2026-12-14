@@ -1,8 +1,10 @@
 // commander_panel_layout.cpp：指挥台布局计算、共享绘制原语与建筑数据投影。
 #include "commander_panel_layout.hpp"
 
-#include "ui/format_utils.hpp"  // RatioOf
-#include "ui/theme.hpp"         // kTextSecondary
+// RatioOf
+#include "ui/format_utils.hpp"
+// kTextSecondary
+#include "ui/theme.hpp"
 
 #include <algorithm>
 #include <cstdio>

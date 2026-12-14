@@ -38,7 +38,8 @@ RESULTS_DIR = ROOT / "tests" / "results"
 @dataclass
 class StepResult:
     name: str
-    status: str  # passed / failed / skipped
+    # passed / failed / skipped
+    status: str
     duration_s: float
     detail: str = ""
     log: str = ""
@@ -127,7 +128,8 @@ def capture_ui_screenshot(env: dict, out_path: Path, timeout_s: float = 8.0) -> 
     if not xdotool or not scrot:
         return "skipped", "缺少 xdotool 或 scrot，未执行 UI 截图校验"
     try:
-        from PIL import Image, ImageStat  # 延迟导入，缺 Pillow 时按跳过处理
+        # 延迟导入，缺 Pillow 时按跳过处理
+        from PIL import Image, ImageStat
     except ImportError:
         return "skipped", "缺少 Pillow，未执行 UI 截图校验"
 
@@ -208,7 +210,8 @@ def step_app_smoke(use_xvfb: bool) -> StepResult:
                                           "--robot-id", "3", "--port", str(mock_port)],
                                          cwd=ROOT, stdin=subprocess.PIPE, stdout=dst,
                                          stderr=subprocess.STDOUT)
-            _ = src  # 仅用于确保文件存在
+            # 仅用于确保文件存在
+            _ = src
         if not wait_until(lambda: port_open(mock_port), 10.0):
             return StepResult("启动冒烟", "failed", time.monotonic() - started,
                               "mock broker 未在 10s 内监听", str(mock_log))

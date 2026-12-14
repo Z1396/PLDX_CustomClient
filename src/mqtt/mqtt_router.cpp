@@ -10,7 +10,8 @@
 // [/pch-split]
 #include "mqtt/mqtt_router.hpp"
 #include "mqtt/handlers.hpp"
-#include "protocol/message_metadata.hpp"  // 区分「协议未知 topic」与「有意不订阅」
+// 区分「协议未知 topic」与「有意不订阅」
+#include "protocol/message_metadata.hpp"
 namespace RoboGo::mqtt {
 namespace {
 

@@ -104,7 +104,8 @@ CommandResult CommandService::Submit(const std::string_view topic,
     if (!connected_ || !publish_) {
         const std::string detail = "CommandService 未绑定或 MQTT 未连接";
         SPDLOG_DEBUG("指令未发送 topic={} reason={}", topic, detail);
-        options.track = false; // 未绑定/断链属于预期状态，不写审计刷屏
+        // 未绑定/断链属于预期状态，不写审计刷屏
+        options.track = false;
         return RejectLocked(options, topic, detail);
     }
     if (!connected_()) {

@@ -57,7 +57,8 @@ def _candidate_paths() -> List[Path]:
     if env:
         candidates.append(Path(env))
 
-    root = Path(__file__).resolve().parents[2]  # sdk/python -> 仓库根目录
+    # sdk/python -> 仓库根目录
+    root = Path(__file__).resolve().parents[2]
     build_dirs = [
         root / "build" / "linux-release",
         root / "build" / "linux-release" / "sdk",
@@ -283,9 +284,11 @@ class Client:
             for callback in callbacks:
                 try:
                     callback(topic_text, data)
-                except Exception as exc:  # 回调异常不得穿越 C 边界
+                # 回调异常不得穿越 C 边界
+                except Exception as exc:
                     self._callback_errors.append(exc)
-        except Exception as exc:  # 顶层兜底
+        # 顶层兜底
+        except Exception as exc:
             self._callback_errors.append(exc)
 
     def _require_handle(self) -> None:
@@ -369,7 +372,8 @@ class VideoReceiver:
     def read_frame(self, timeout: float = 2.0):
         """等待并返回最新一帧 RGBA（numpy uint8, HxWx4）。超时抛出 RM2027Error。"""
         try:
-            import numpy as np  # 延迟导入：只有读帧时才要求 numpy
+            # 延迟导入：只有读帧时才要求 numpy
+            import numpy as np
         except ImportError as exc:
             raise ImportError(
                 "VideoReceiver.read_frame 需要 numpy；请安装 numpy 或改用 C/C++ SDK") from exc

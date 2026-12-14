@@ -4,42 +4,58 @@
 #include "imgui_internal.h"
 // [/pch-split]
 #include "mini_map.hpp"
-#include "keyboard_mouse_state_manager.hpp"   // 标记模式开关（is_marker_mode）与指挥台状态
-#include "app/team_util.hpp"                  // 共享阵营/雷达工具：WeAreRed / RadarRobotIds
-#include "ui/theme.hpp"                       // 2027 统一视觉令牌
+// 标记模式开关（is_marker_mode）与指挥台状态
+#include "keyboard_mouse_state_manager.hpp"
+// 共享阵营/雷达工具：WeAreRed / RadarRobotIds
+#include "app/team_util.hpp"
+// 2027 统一视觉令牌
+#include "ui/theme.hpp"
 // 无名命名空间：小地图内部使用的坐标/尺寸常量、边框取色、UV 裁剪等辅助函数，不对外暴露。
 namespace {
 
 // 地图逻辑尺寸（与雷达坐标系一致，单位为地图坐标），用于坐标换算
 constexpr float kMapWidth = 280.0f;
-constexpr float kMapHeight = 150.0f;   // 地图逻辑高度：雷达坐标系 y 方向跨度，用于屏幕 Y 线性映射
+// 地图逻辑高度：雷达坐标系 y 方向跨度，用于屏幕 Y 线性映射
+constexpr float kMapHeight = 150.0f;
 
 // 2027 UI 改版：队色降饱和；外框 alpha 220→70（去掉刺眼红框）；底图蒙层加深，
 // 让灰白 CAD 底图与深色界面统一到同一套语言。
-constexpr ImU32 kTeamRedColor = RoboGo::ui::kTeamRed;                       // 红方单位描边
-constexpr ImU32 kTeamBlueColor = RoboGo::ui::kTeamBlue;                      // 蓝方单位描边
+// 红方单位描边
+constexpr ImU32 kTeamRedColor = RoboGo::ui::kTeamRed;
+// 蓝方单位描边
+constexpr ImU32 kTeamBlueColor = RoboGo::ui::kTeamBlue;
 constexpr ImU32 kTeamRedFillColor = RoboGo::ui::WithAlpha(RoboGo::ui::kTeamRed, 72);
 constexpr ImU32 kTeamBlueFillColor = RoboGo::ui::WithAlpha(RoboGo::ui::kTeamBlue, 72);
 
-constexpr ImU32 kMapBackgroundColor = RoboGo::ui::kSurface0;                // 贴图缺失时的底
-constexpr ImU32 kMapOverlayColor = IM_COL32(8, 12, 18, 96);                 // 压暗底图（原 alpha 72）
+// 贴图缺失时的底
+constexpr ImU32 kMapBackgroundColor = RoboGo::ui::kSurface0;
+// 压暗底图（原 alpha 72）
+constexpr ImU32 kMapOverlayColor = IM_COL32(8, 12, 18, 96);
 constexpr ImU32 kMapInnerBorderRedColor = RoboGo::ui::WithAlpha(RoboGo::ui::kTeamRed, 40);
 constexpr ImU32 kMapInnerBorderBlueColor = RoboGo::ui::WithAlpha(RoboGo::ui::kTeamBlue, 40);
 constexpr ImU32 kMapInnerBorderUnknownColor = IM_COL32(170, 178, 190, 40);
 constexpr ImU32 kMapOuterBorderRedColor = RoboGo::ui::WithAlpha(RoboGo::ui::kTeamRed, 70);
 constexpr ImU32 kMapOuterBorderBlueColor = RoboGo::ui::WithAlpha(RoboGo::ui::kTeamBlue, 70);
 constexpr ImU32 kMapOuterBorderUnknownColor = IM_COL32(170, 178, 190, 70);
-constexpr ImU32 kMapMarkerBorderColor = RoboGo::ui::kWarning;                // 标记模式高亮边框
+// 标记模式高亮边框
+constexpr ImU32 kMapMarkerBorderColor = RoboGo::ui::kWarning;
 
-constexpr ImU32 kUnitCoreColor = RoboGo::ui::kSurface0;                      // 单位内芯色
-constexpr ImU32 kUnitTextColor = RoboGo::ui::kTextPrimary;                    // 单位编号文字色
-constexpr ImU32 kHighlightColor = RoboGo::ui::kWarning;                       // 被锁定标识色
+// 单位内芯色
+constexpr ImU32 kUnitCoreColor = RoboGo::ui::kSurface0;
+// 单位编号文字色
+constexpr ImU32 kUnitTextColor = RoboGo::ui::kTextPrimary;
+// 被锁定标识色
+constexpr ImU32 kHighlightColor = RoboGo::ui::kWarning;
 
 // 标记点相关配色：与"标记模式"边框同属警示语义，统一降饱和。
-constexpr ImU32 kMarkerPinTextColor = IM_COL32(232, 220, 196, 255);          // 标记点坐标文字色
-constexpr ImU32 kMarkerHintBackground = IM_COL32(32, 28, 20, 210);          // 标记模式提示条底色
-constexpr ImU32 kMarkerHintTextColor = RoboGo::ui::kWarning;                  // 标记模式提示条文字色
-constexpr ImU32 kMarkerCrosshairColor = RoboGo::ui::WithAlpha(RoboGo::ui::kWarning, 190); // 标记模式准星色
+// 标记点坐标文字色
+constexpr ImU32 kMarkerPinTextColor = IM_COL32(232, 220, 196, 255);
+// 标记模式提示条底色
+constexpr ImU32 kMarkerHintBackground = IM_COL32(32, 28, 20, 210);
+// 标记模式提示条文字色
+constexpr ImU32 kMarkerHintTextColor = RoboGo::ui::kWarning;
+// 标记模式准星色
+constexpr ImU32 kMarkerCrosshairColor = RoboGo::ui::WithAlpha(RoboGo::ui::kWarning, 190);
 
 // 标记点保留时长与淡出时长：下发后留在地图上 8 秒，最后 2 秒渐隐，避免"点完就什么都不剩"。
 constexpr auto kMarkerVisibleDuration = std::chrono::seconds(8);
@@ -48,32 +64,43 @@ constexpr auto kMarkerFadeDuration = std::chrono::seconds(2);
 // 最近一次本地下发的标记点。放在小地图内部而不是放进 State：
 // 它是纯 UI 反馈（"我刚才点的那一下发到哪了"），不参与任何业务判断，也不该被网络线程影响。
 struct LocalMapMarker {
-    bool valid = false;                                   // 是否有点过标记
-    float map_x = 0.0f;                                   // 地图坐标 X（0~kMapWidth）
-    float map_y = 0.0f;                                   // 地图坐标 Y（0~kMapHeight）
-    std::chrono::steady_clock::time_point send_time{};     // 下发时刻（用于计时淡出）
+    // 是否有点过标记
+    bool valid = false;
+    // 地图坐标 X（0~kMapWidth）
+    float map_x = 0.0f;
+    // 地图坐标 Y（0~kMapHeight）
+    float map_y = 0.0f;
+    // 下发时刻（用于计时淡出）
+    std::chrono::steady_clock::time_point send_time{};
 };
 
-LocalMapMarker g_local_map_marker;   // 全局唯一实例：本地最近一次标记点
+// 全局唯一实例：本地最近一次标记点
+LocalMapMarker g_local_map_marker;
 
 /**
  * @brief 返回地图内边框颜色，未识别阵营时给中性灰。
  */
 ImU32 GetMapInnerBorderColor(bool team_known, bool is_red_team) {
-    if (!team_known) {                                            // 尚未确定己方阵营
-        return kMapInnerBorderUnknownColor;  // 阵营未知
+    // 尚未确定己方阵营
+    if (!team_known) {
+        // 阵营未知
+        return kMapInnerBorderUnknownColor;
     }
-    return is_red_team ? kMapInnerBorderRedColor : kMapInnerBorderBlueColor;  // 按己方阵营上色
+    // 按己方阵营上色
+    return is_red_team ? kMapInnerBorderRedColor : kMapInnerBorderBlueColor;
 }
 
 /**
  * @brief 返回地图外边框颜色，未识别阵营时给中性灰。
  */
 ImU32 GetMapOuterBorderColor(bool team_known, bool is_red_team) {
-    if (!team_known) {                                            // 尚未确定己方阵营
-        return kMapOuterBorderUnknownColor;  // 阵营未知
+    // 尚未确定己方阵营
+    if (!team_known) {
+        // 阵营未知
+        return kMapOuterBorderUnknownColor;
     }
-    return is_red_team ? kMapOuterBorderRedColor : kMapOuterBorderBlueColor; // 按己方阵营上色
+    // 按己方阵营上色
+    return is_red_team ? kMapOuterBorderRedColor : kMapOuterBorderBlueColor;
 }
 
 /**
@@ -83,8 +110,10 @@ ImU32 GetMapOuterBorderColor(bool team_known, bool is_red_team) {
  *        排——底图被纵向拉伸 3%，地形特征和 map_x/map_y 坐标对不上，全场高度方向上边缘能差约 0.45 m。换图后这类"手调数字 + 隐式变形"全部消失。
  */
 std::pair<ImVec2, ImVec2> GetMiniMapUvRect(const ImVec2 &texture_size) {
-    (void) texture_size;  // 整幅取满，不再依赖纹理尺寸
-    return {ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f)};  // 左上 → 右下，覆盖整张底图
+    // 整幅取满，不再依赖纹理尺寸
+    (void) texture_size;
+    // 左上 → 右下，覆盖整张底图
+    return {ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f)};
 }
 
 }  // namespace
@@ -116,26 +145,31 @@ void DrawMapLayers(ImDrawList *draw_list, ImDrawList *foreground_draw_list, cons
     const ImVec2 map_min = view.min;
     const ImVec2 map_max(view.min.x + view.size.x, view.min.y + view.size.y);
 
-    const float outer_border_gap = 3.0f * scale;            // 外边框与内容间的间隙
-    const float outer_border_thickness = 1.5f * scale;      // 外边框线宽（由 3px 收细，配合低 alpha 去掉刺眼红框）
+    // 外边框与内容间的间隙
+    const float outer_border_gap = 3.0f * scale;
+    // 外边框线宽（由 3px 收细，配合低 alpha 去掉刺眼红框）
+    const float outer_border_thickness = 1.5f * scale;
     const ImVec2 outer_border_min(map_min.x - outer_border_gap - outer_border_thickness * 0.5f,
                                   map_min.y - outer_border_gap - outer_border_thickness * 0.5f);
     const ImVec2 outer_border_max(map_max.x + outer_border_gap + outer_border_thickness * 0.5f,
                                   map_max.y + outer_border_gap + outer_border_thickness * 0.5f);
 
-    draw_list->AddRectFilled(map_min, map_max, kMapBackgroundColor);  // 先铺底色
+    // 先铺底色
+    draw_list->AddRectFilled(map_min, map_max, kMapBackgroundColor);
     if (textures.base.GetTexID() != ImTextureID_Invalid
         && textures.base_size.x > 0.0f && textures.base_size.y > 0.0f) {
         const auto [uv_min, uv_max] = GetMiniMapUvRect(textures.base_size);
         draw_list->AddImage(textures.base, map_min, map_max, uv_min, uv_max);
-        draw_list->AddRectFilled(map_min, map_max, kMapOverlayColor);  // 叠加半透明暗色，提升前景可读性
+        // 叠加半透明暗色，提升前景可读性
+        draw_list->AddRectFilled(map_min, map_max, kMapOverlayColor);
         // 地形分层画在暗色蒙层之上，颜色才不会被压灰。叠加层自带 alpha、地面区域透明，直接贴满即可。
         if (terrain_enabled
             && textures.terrain.GetTexID() != ImTextureID_Invalid
             && textures.terrain_size.x > 0.0f && textures.terrain_size.y > 0.0f) {
             draw_list->AddImage(textures.terrain, map_min, map_max,
                                 ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f),
-                                IM_COL32(255, 255, 255, 90));  // 降不透明度，避免高地橙黄盖过底图
+                                // 降不透明度，避免高地橙黄盖过底图
+                                IM_COL32(255, 255, 255, 90));
         }
     }
     draw_list->AddRect(map_min, map_max, GetMapInnerBorderColor(team_known, is_red_team));
@@ -150,7 +184,8 @@ void DrawMapLayers(ImDrawList *draw_list, ImDrawList *foreground_draw_list, cons
 void DrawUnits(const State &state, ImDrawList *draw_list, const MapView &view, float scale,
                bool team_known, bool is_red_team) {
     if (!team_known || !state.radar_info_to_client.has_value()) {
-        return;  // 阵营未知或没有雷达数据时不画单位
+        // 阵营未知或没有雷达数据时不画单位
+        return;
     }
     const auto &radar_info = *state.radar_info_to_client;
     // 槽位映射集中维护在 team_util::RadarRobotIds（与指挥台完全一致），按我方红蓝决定排序。
@@ -162,7 +197,8 @@ void DrawUnits(const State &state, ImDrawList *draw_list, const MapView &view, f
         const uint32_t robot_id = robot_ids[i];
 
         if (robot_info.target_pos_x() == 0 && robot_info.target_pos_y() == 0) {
-            continue;  // 坐标 (0,0) 视为未定位
+            // 坐标 (0,0) 视为未定位
+            continue;
         }
 
         const float screen_x = view.min.x + static_cast<float>(robot_info.target_pos_x()) / kMapWidth * view.size.x;
@@ -174,16 +210,21 @@ void DrawUnits(const State &state, ImDrawList *draw_list, const MapView &view, f
         const float unit_radius = 10.0f * scale;
         const ImVec2 unit_center(screen_x, screen_y);
 
-        draw_list->AddCircleFilled(unit_center, unit_radius, unit_fill_color);            // 外圈实心
-        draw_list->AddCircleFilled(unit_center, unit_radius - 2.0f * scale, kUnitCoreColor);  // 内芯深色，形成环
+        // 外圈实心
+        draw_list->AddCircleFilled(unit_center, unit_radius, unit_fill_color);
+        // 内芯深色，形成环
+        draw_list->AddCircleFilled(unit_center, unit_radius - 2.0f * scale, kUnitCoreColor);
 
-        if (robot_info.is_high_light() > 0) {  // 被高亮（如被锁定）时加金圈
+        // 被高亮（如被锁定）时加金圈
+        if (robot_info.is_high_light() > 0) {
             draw_list->AddCircle(unit_center, unit_radius + 3.0f * scale, kHighlightColor, 0, 2.0f * scale);
         }
-        draw_list->AddCircle(unit_center, unit_radius, unit_color, 0, 2.0f * scale);  // 外描边
+        // 外描边
+        draw_list->AddCircle(unit_center, unit_radius, unit_color, 0, 2.0f * scale);
 
         ImFormatStringToTempBuffer(&text_begin, &text_end, "%d",
-                                   robot_id < 100 ? robot_id : robot_id - 100);  // 编号去掉阵营百位
+                                   // 编号去掉阵营百位
+                                   robot_id < 100 ? robot_id : robot_id - 100);
         ImGui::PushFont(ImGui::GetFont(), 12);
         const ImVec2 text_size = ImGui::CalcTextSize(text_begin, text_end);
         draw_list->AddText(ImVec2(screen_x - text_size.x / 2, screen_y - text_size.y / 2),
@@ -200,7 +241,8 @@ void DrawLocalMarker(ImDrawList *draw_list, const MapView &view, float scale) {
     }
     const auto marker_age = std::chrono::steady_clock::now() - g_local_map_marker.send_time;
     if (marker_age > kMarkerVisibleDuration) {
-        g_local_map_marker.valid = false;  // 顺手复位，避免每帧重复判断
+        // 顺手复位，避免每帧重复判断
+        g_local_map_marker.valid = false;
         return;
     }
 
@@ -233,9 +275,11 @@ void DrawLocalMarker(ImDrawList *draw_list, const MapView &view, float scale) {
                                static_cast<int>(g_local_map_marker.map_y));
     ImGui::PushFont(ImGui::GetFont(), 12);
     const ImVec2 pin_text_size = ImGui::CalcTextSize(text_begin, text_end);
-    float pin_text_x = pin_x + 7.0f * scale;  // 默认画在标记点右侧
+    // 默认画在标记点右侧
+    float pin_text_x = pin_x + 7.0f * scale;
     if (pin_text_x + pin_text_size.x > view.min.x + view.size.x) {
-        pin_text_x = pin_x - 7.0f * scale - pin_text_size.x;  // 右侧放不下就翻到左侧
+        // 右侧放不下就翻到左侧
+        pin_text_x = pin_x - 7.0f * scale - pin_text_size.x;
     }
     draw_list->AddText(ImVec2(pin_text_x, pin_y - pin_text_size.y * 0.5f),
                        IM_COL32(255, 232, 190, pin_alpha), text_begin, text_end);
@@ -259,7 +303,8 @@ void DrawMarkerHints(ImDrawList *draw_list, const MapView &view, float scale, bo
                        kMarkerHintTextColor, text_begin, text_end);
 
     if (!ImGui::IsItemHovered()) {
-        return;  // 鼠标不在图上就不画准星
+        // 鼠标不在图上就不画准星
+        return;
     }
     const ImVec2 hover_pos = ImGui::GetIO().MousePos;
     draw_list->AddLine(ImVec2(map_min.x, hover_pos.y), ImVec2(map_max.x, hover_pos.y), kMarkerCrosshairColor, 1.0f);
@@ -284,13 +329,15 @@ void HandleMarkerClick(RoboGo::io::MqttClient &mqtt_client, const MapView &view)
     g_local_map_marker.valid = true;
     g_local_map_marker.map_x = std::clamp(map_x, 0.0f, kMapWidth);
     g_local_map_marker.map_y = std::clamp(map_y, 0.0f, kMapHeight);
-    g_local_map_marker.send_time = std::chrono::steady_clock::now();  // 用于 8 秒后自动淡出
+    // 用于 8 秒后自动淡出
+    g_local_map_marker.send_time = std::chrono::steady_clock::now();
 }
 
 }  // namespace
 
 void ShowMiniMap(const State &state,
-                 RoboGo::io::MqttClient &mqtt_client,   // 标记模式下点击地图需要用它下发坐标
+                 // 标记模式下点击地图需要用它下发坐标
+                 RoboGo::io::MqttClient &mqtt_client,
                  const ImTextureRef mini_map_texture_ref,
                  const ImVec2 &mini_map_texture_size,
                  const ImTextureRef mini_map_terrain_texture_ref,
@@ -299,16 +346,19 @@ void ShowMiniMap(const State &state,
     const ImGuiWindowFlags window_flags = ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDecoration
                                           | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground
                                           | ImGuiWindowFlags_NoSavedSettings;
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));  // 取消内边距，让地图铺满窗口
+    // 取消内边距，让地图铺满窗口
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
 
     if (!ImGui::Begin("MiniMap", nullptr, window_flags)) {
-        ImGui::PopStyleVar();  // 提前退出也要恢复样式
+        // 提前退出也要恢复样式
+        ImGui::PopStyleVar();
         ImGui::End();
         return;
     }
 
     ImDrawList *draw_list = ImGui::GetWindowDrawList();
-    ImDrawList *foreground_draw_list = ImGui::GetForegroundDrawList();  // 前景层画外边框，避免被遮挡
+    // 前景层画外边框，避免被遮挡
+    ImDrawList *foreground_draw_list = ImGui::GetForegroundDrawList();
     const float scale = ImGui::GetScale();
 
     MapView view;

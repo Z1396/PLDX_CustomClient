@@ -1,10 +1,14 @@
 // resources.hpp：内嵌资源加载接口——把 CMake 阶段 hex 化进二进制的地图 PNG 等资源解码为 RGBA 图像，供 UI 直接使用。
-#pragma once   // 头文件保护，防止重复包含
+// 头文件保护，防止重复包含
+#pragma once
 
-#include <pch.hpp>   // 引入预编译头，获得 vector/optional/span/string_view 等基础类型
-#include <expected>  // std::expected / std::unexpected（C++23）
+// 引入预编译头，获得 vector/optional/span/string_view 等基础类型
+#include <pch.hpp>
+// std::expected / std::unexpected（C++23）
+#include <expected>
 
-namespace RoboGo::resource {   // 资源相关声明的命名空间
+// 资源相关声明的命名空间
+namespace RoboGo::resource {
 
 // 图片解码失败的具体原因：调用方据此区分「资源本身为空」与「stb 解码失败」。
 enum class ImageDecodeError {
@@ -22,9 +26,12 @@ enum class ImageDecodeError {
 
 // 解码后的图像数据：保存像素缓冲与尺寸，供后续上传 GPU 纹理或 CPU 端处理使用。
 struct DecodedImage {
-    std::vector<uint8_t> pixels;   // RGBA8 像素缓冲(长度 = width * height * 4)
-    int width = 0;   // 图像宽度(像素)
-    int height = 0;   // 图像高度(像素)
+    // RGBA8 像素缓冲(长度 = width * height * 4)
+    std::vector<uint8_t> pixels;
+    // 图像宽度(像素)
+    int width = 0;
+    // 图像高度(像素)
+    int height = 0;
 };
 
 /**
@@ -32,7 +39,8 @@ struct DecodedImage {
  * @note 思路：见 resources.cpp 中的实现；resource_name 仅用于日志显示。
  */
 std::expected<DecodedImage, ImageDecodeError> LoadEmbeddedImage(std::span<const uint8_t> encoded_bytes,
-                                                                std::string_view resource_name = {});  // 默认资源名为空
+                                                                // 默认资源名为空
+                                                                std::string_view resource_name = {});
 
 /**
  * @brief 加载内嵌小地图 PNG 的便捷封装。

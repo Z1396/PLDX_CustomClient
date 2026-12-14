@@ -14,15 +14,20 @@ namespace RoboGo::state {
 
 // 单个机器人的血量/弹量状态（UI 展示用）。
 struct RobotStatus {
-    uint32_t health = 0;  // 当前血量。
-    uint32_t max_health = 0;  // 历史最大血量（用于计算血条比例，仅在刷新时向上更新）。
-    int32_t bullets = 0;  // 允许发弹量（剩余弹药兑换额度）。
+    // 当前血量。
+    uint32_t health = 0;
+    // 历史最大血量（用于计算血条比例，仅在刷新时向上更新）。
+    uint32_t max_health = 0;
+    // 允许发弹量（剩余弹药兑换额度）。
+    int32_t bullets = 0;
 };
 
 // 带更新时间戳的 Buff，用于计算剩余有效时间并自动过期清理。
 struct BuffWithTimestamp {
-    Buff buff;  // 协议下发的增益本体（类型、增益值、剩余时间等）
-    std::chrono::steady_clock::time_point update_time;  // 收到该 Buff 的本地时刻。
+    // 协议下发的增益本体（类型、增益值、剩余时间等）
+    Buff buff;
+    // 收到该 Buff 的本地时刻。
+    std::chrono::steady_clock::time_point update_time;
 };
 
 // 全局比赛快照：聚合所有裁判系统 MQTT 话题解析后的最新值。

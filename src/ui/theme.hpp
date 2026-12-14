@@ -18,22 +18,31 @@
 namespace RoboGo::ui {
 
 // ---------------- 表面与文字 ----------------
-constexpr ImU32 kSurface0 = IM_COL32(11, 16, 24, 255);      // 页面底
-constexpr ImU32 kSurface1 = IM_COL32(26, 34, 48, 255);      // 卡片 / 子窗口
-constexpr ImU32 kSurface2 = IM_COL32(36, 46, 62, 255);      // 悬浮 / 控件 / 选中
+// 页面底
+constexpr ImU32 kSurface0 = IM_COL32(11, 16, 24, 255);
+// 卡片 / 子窗口
+constexpr ImU32 kSurface1 = IM_COL32(26, 34, 48, 255);
+// 悬浮 / 控件 / 选中
+constexpr ImU32 kSurface2 = IM_COL32(36, 46, 62, 255);
 constexpr ImU32 kTextPrimary = IM_COL32(230, 235, 242, 255);
 constexpr ImU32 kTextSecondary = IM_COL32(138, 152, 171, 255);
 constexpr ImU32 kTextTertiary = IM_COL32(100, 112, 130, 255);
-constexpr ImU32 kBorder = IM_COL32(255, 255, 255, 38);      // alpha 0.15
-constexpr ImU32 kSeparator = IM_COL32(255, 255, 255, 26);   // alpha 0.10
+// alpha 0.15
+constexpr ImU32 kBorder = IM_COL32(255, 255, 255, 38);
+// alpha 0.10
+constexpr ImU32 kSeparator = IM_COL32(255, 255, 255, 26);
 
 // ---------------- 语义色（降饱和） ----------------
 constexpr ImU32 kTeamRed = IM_COL32(229, 72, 77, 255);
 constexpr ImU32 kTeamBlue = IM_COL32(78, 168, 255, 255);
-constexpr ImU32 kAccent = IM_COL32(72, 180, 140, 255);      // 主操作 / 在线
-constexpr ImU32 kDanger = IM_COL32(200, 76, 72, 255);       // 退出登录等破坏性操作
-constexpr ImU32 kWarning = IM_COL32(217, 164, 65, 255);     // 警告 / 标记
-constexpr ImU32 kSentry = IM_COL32(150, 135, 210, 255);     // 哨兵 / 飞镖指令
+// 主操作 / 在线
+constexpr ImU32 kAccent = IM_COL32(72, 180, 140, 255);
+// 退出登录等破坏性操作
+constexpr ImU32 kDanger = IM_COL32(200, 76, 72, 255);
+// 警告 / 标记
+constexpr ImU32 kWarning = IM_COL32(217, 164, 65, 255);
+// 哨兵 / 飞镖指令
+constexpr ImU32 kSentry = IM_COL32(150, 135, 210, 255);
 
 // ---------------- 形状 ----------------
 constexpr float kRadiusControl = 8.0f;
@@ -107,10 +116,13 @@ inline void ApplyGlobalTheme(ImGuiStyle &style) {
     c[ImGuiCol_ResizeGripActive] = V(WithAlpha(0xFFFFFFFFu, 90));
     c[ImGuiCol_Tab] = V(WithAlpha(kSurface1, 200));
     c[ImGuiCol_TabHovered] = V(WithAlpha(kSurface2, 235));
-    c[ImGuiCol_TabSelected] = V(kSurface2);                       // 1.92 名称（旧名 TabActive 已废弃）
+    // 1.92 名称（旧名 TabActive 已废弃）
+    c[ImGuiCol_TabSelected] = V(kSurface2);
     c[ImGuiCol_TabSelectedOverline] = V(WithAlpha(kAccent, 200));
-    c[ImGuiCol_TabDimmed] = V(kSurface1);                         // 旧名 TabUnfocused
-    c[ImGuiCol_TabDimmedSelected] = V(WithAlpha(kSurface2, 200)); // 旧名 TabUnfocusedActive
+    // 旧名 TabUnfocused
+    c[ImGuiCol_TabDimmed] = V(kSurface1);
+    // 旧名 TabUnfocusedActive
+    c[ImGuiCol_TabDimmedSelected] = V(WithAlpha(kSurface2, 200));
     c[ImGuiCol_TabDimmedSelectedOverline] = V(WithAlpha(kAccent, 110));
     c[ImGuiCol_PlotLines] = V(kAccent);
     c[ImGuiCol_PlotLinesHovered] = V(kWarning);
@@ -127,7 +139,8 @@ inline void ApplyGlobalTheme(ImGuiStyle &style) {
     c[ImGuiCol_DragDropTarget] = V(WithAlpha(kAccent, 160));
     c[ImGuiCol_DragDropTargetBg] = V(WithAlpha(kAccent, 40));
     c[ImGuiCol_UnsavedMarker] = V(kWarning);
-    c[ImGuiCol_NavCursor] = V(WithAlpha(kAccent, 160));            // 1.92 名称（旧名 NavHighlight 已废弃）
+    // 1.92 名称（旧名 NavHighlight 已废弃）
+    c[ImGuiCol_NavCursor] = V(WithAlpha(kAccent, 160));
     c[ImGuiCol_NavWindowingHighlight] = V(WithAlpha(0xFFFFFFFFu, 120));
     c[ImGuiCol_NavWindowingDimBg] = ImVec4(0.05f, 0.07f, 0.10f, 0.65f);
     c[ImGuiCol_ModalWindowDimBg] = ImVec4(0.04f, 0.06f, 0.09f, 0.70f);

@@ -28,13 +28,18 @@
 #include "commander_panel_controls.hpp"
 #include "commander_panel_internal.hpp"
 #include "commander_panel_layout.hpp"
-#include "keyboard_mouse_state_manager.hpp"   // 指挥手角色、退出指挥台
-#include "logging/logging.hpp"                // SPDLOG_INFO 日志宏
+// 指挥手角色、退出指挥台
+#include "keyboard_mouse_state_manager.hpp"
+// SPDLOG_INFO 日志宏
+#include "logging/logging.hpp"
 #include "ui/theme.hpp"
 #include "ui/hud_primitives.hpp"
-#include "ui/format_utils.hpp"                 // FormatClockTo / 居中文本
-#include "app/match_display.hpp"               // 阶段码 -> 中文（唯一来源）
-#include "app/team_util.hpp"                   // WeAreRed
+// FormatClockTo / 居中文本
+#include "ui/format_utils.hpp"
+// 阶段码 -> 中文（唯一来源）
+#include "app/match_display.hpp"
+// WeAreRed
+#include "app/team_util.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -69,7 +74,8 @@ using hud::AddTextCenteredIn;
 using hud::Colors;
 using hud::TextSize;
 
-constexpr ImU32 kScanLine = WithAlpha(0xFFFFFFFFu, 2);  // 背景极淡扫描线
+// 背景极淡扫描线
+constexpr ImU32 kScanLine = WithAlpha(0xFFFFFFFFu, 2);
 
 /**
  * @brief 取本文件使用的统一色板。
@@ -241,8 +247,10 @@ void ShowCommanderPanel(const State &state,
     // KPI / 事件 / 机制区同用 mid_w，会跟着一起变窄，整列视觉对齐。
     constexpr float kMapAspect = kMapWidthDm / kMapHeightDm;
     const float gap = 12.0f * s;
-    const float min_kpi_h = 80.0f * s;    // DrawKpi 内容需要 ≥75px（标签+数值+底部控制带）
-    const float min_lower_h = 120.0f * s; // 事件流/机制卡的最低可用高度
+    // DrawKpi 内容需要 ≥75px（标签+数值+底部控制带）
+    const float min_kpi_h = 80.0f * s;
+    // 事件流/机制卡的最低可用高度
+    const float min_lower_h = 120.0f * s;
     // 只有极端宽矮屏（如 2560×1080）才会触发高度预算，此时地图等比缩小并居中，仍不失真。
     const float map_h_budget = std::max(
             layout.col_h - gap * 2.0f - min_kpi_h - min_lower_h, 180.0f * s);

@@ -18,7 +18,9 @@ namespace RoboGo::protocol {
 
 // 线上格式：nested 为默认；flat 仅在显式配置时启用，不做自动猜测。
 enum class RadarWireFormat {
+    // 官方 proto/messages.proto 的 RadarInfoToClient
     Nested,
+    // 部分对接端使用 flat 变体
     Flat,
 };
 
