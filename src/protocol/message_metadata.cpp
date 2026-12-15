@@ -1,16 +1,25 @@
 // message_metadata.cpp：32 条消息元数据的唯一静态定义。
+//
+// 下游：protocol_stats（运行期统计快照）、timed_state（超时窗口推导）、协议调试页都从这里
+// 取同一份表，避免方向/频率出现两份定义。
+// 关键约束：顺序必须与 proto/messages.proto 的 message 声明顺序一致（先 9 上行、后 23 下行），
+// 条数由 static_assert 在编译期守护；本表不是 MQTT 订阅表，订阅仍以 mqtt_router.cpp 为准。
 #include "protocol/message_metadata.hpp"
 #include <array>
 
 namespace RoboGo::protocol {
 namespace {
 
+// 表项的局部别名：用得比枚举全名短，让每行元数据仍能保持单行可读。
 constexpr MessageDirection kUp = MessageDirection::Upstream;
 constexpr MessageDirection kDown = MessageDirection::Downstream;
 constexpr ClientUsage kSend = ClientUsage::SendEntry;
 constexpr ClientUsage kRecv = ClientUsage::DownlinkReceive;
 
 // 顺序与 proto/messages.proto 的 message 声明顺序一致：先 9 条上行，再 23 条下行。
+// 每个表项按 MessageMetadata 的声明顺序聚合初始化：
+// topic / direction / hz / max_hz / triggered / field_summary / client_usage。
+// triggered 为 true 的项没有固定周期，hz 与 max_hz 都写 0（timed_state 据此不判自然过期）。
 constexpr std::array<MessageMetadata, kMessageMetadataCount> kMessageMetadata{{
         // ---------- 上行（Client -> Server） ----------
         {"KeyboardMouseControl", kUp, 75.0, 75.0, false, "鼠标位移/按键位掩码 bit0-15", kSend},
@@ -50,15 +59,27 @@ constexpr std::array<MessageMetadata, kMessageMetadataCount> kMessageMetadata{{
         {"SentryCtrlResult", kDown, 0.0, 0.0, true, "指令编号与结果码", kRecv},
 }};
 
+// 编译期契约：增删 proto 消息时这里必须同步，否则直接编译失败而不是运行期错位。
 static_assert(kMessageMetadata.size() == kMessageMetadataCount,
               "消息元数据必须恰好 32 条（9 上行 + 23 下行）");
 
 }  // namespace
 
+/**
+ * @brief 返回整张元数据表。
+ * @return 指向静态存储的只读视图，生命周期与程序等长，调用方无需释放。
+ * @note 表本身是 constexpr，索引即“协议序号”，protocol_stats 与 timed_state 用同一索引对齐。
+ */
 std::span<const MessageMetadata> AllMessageMetadata() {
     return kMessageMetadata;
 }
 
+/**
+ * @brief 按 topic 名查找元数据。
+ * @param topic 线上协议名。
+ * @return 命中返回指向静态表项的指针；未命中返回 nullptr。
+ * @note 线性扫描 32 项，调用频率在主线程/低频路径，无需建哈希表。
+ */
 const MessageMetadata *FindMessageMetadata(const std::string_view topic) {
     for (const MessageMetadata &metadata : kMessageMetadata) {
         if (metadata.topic == topic) {
@@ -68,10 +89,12 @@ const MessageMetadata *FindMessageMetadata(const std::string_view topic) {
     return nullptr;
 }
 
+// 方向文本：只有 Upstream 视为上行，其余（含未来新增值）按下行显示，避免返回空串。
 std::string_view ToString(const MessageDirection direction) {
     return direction == MessageDirection::Upstream ? "上行" : "下行";
 }
 
+// 客户端集成状态文本：返回指向字符串字面量的视图，生命周期与程序等长。
 std::string_view ToString(const ClientUsage usage) {
     switch (usage) {
         case ClientUsage::SendEntry:
@@ -81,6 +104,7 @@ std::string_view ToString(const ClientUsage usage) {
         case ClientUsage::NotSubscribed:
             return "下行未订阅";
     }
+    // 兜底：新增枚举值但忘记补文案时显示“未知”，不触发 UB（函数末尾统一 return）。
     return "未知";
 }
 

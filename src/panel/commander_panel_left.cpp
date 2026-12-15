@@ -1,4 +1,8 @@
 // commander_panel_left.cpp：指挥台左栏（我方阵容 / 建筑 / 资源与机制 / 现场画面）。
+//
+// 纵向堆叠的 ImDrawList 立即模式绘制，栏宽与栏高由 Layout 决定，Y 坐标逐块累加；
+// 数据全部来自 State 快照（单位血量、GlobalUnitStatus、GlobalLogisticsStatus、图传纹理），只读不写。
+// 调用时机：指挥台主绘制函数每帧在 UI 线程调用一次。
 #include "commander_panel_internal.hpp"
 #include "commander_panel_controls.hpp"
 #include "commander_panel_layout.hpp"
@@ -25,11 +29,15 @@ namespace {
 
 /**
  * @brief 画「经济 / 科技 / 加密」与堡垒、能量机关两行摘要。
+ * @param p 区块左上角屏幕坐标；width 为栏宽（与上一区块对齐），s 为 DPI 缩放。
+ * @note 这是建筑区块的延续：不再单独起「资源与机制」标题，避免左栏出现过多分区标题。
  * @note 思路：全部字段先判 has_value()；mechanism_id 1/2 分别代表己方/对方堡垒被占，只取文案不展开倒计时（由中栏「关键机制」负责显示具体时间）。
+ * @note 能量机关只区分「已同步/未激活」两种文案，环数等细节在中栏「关键机制」里显示。
  */
 void DrawResources(const State &state, ImDrawList *dl, ImVec2 p, float width,
                    const Colors &c, float s) {
-    SectionLabel(dl, p, width, c, "资源与机制", "实时");
+    // width 仅用于与上方建筑区块对齐，绘制本身按文本自适应
+    (void) width;
     const uint32_t gold = state.global_logistics_status.has_value()
                                   ? state.global_logistics_status->remaining_economy() : 0;
     const uint32_t tech = state.global_logistics_status.has_value()
@@ -38,7 +46,7 @@ void DrawResources(const State &state, ImDrawList *dl, ImVec2 p, float width,
                                         ? state.global_logistics_status->encryption_level() : 0;
     char line1[96];
     std::snprintf(line1, sizeof(line1), "%u 经济   %u 科技   %u 加密", gold, tech, encryption);
-    AddText(dl, ImVec2(p.x, p.y + kSectH * s + 3.0f * s), c.text2, line1, 11.5f);
+    AddText(dl, ImVec2(p.x, p.y + 3.0f * s), c.text2, line1, 11.5f);
 
     const char *fort = "无占领计时";
     if (state.global_special_mechanism.has_value()) {
@@ -57,13 +65,16 @@ void DrawResources(const State &state, ImDrawList *dl, ImVec2 p, float width,
     char line2[96];
     std::snprintf(line2, sizeof(line2), "堡垒 %s   能量机关 %s", fort,
                   state.rune_status_sync.has_value() ? "已同步" : "未激活");
-    AddText(dl, ImVec2(p.x, p.y + (kSectH + kKvH) * s + 3.0f * s), c.dim, line2, 11);
+    AddText(dl, ImVec2(p.x, p.y + (kKvH + 3.0f) * s), c.dim, line2, 11);
 }
 
-// 现场画面：有图传时等比贴纹理；无图传时保留深色配色 + 取景环 + 四角框。
-// 思路：有有效帧时按纹理与目标的宽高比算 UV 裁剪（letterbox 思路，居中裁切而非拉伸），
-//       无信号时画深色底 + 取景环 + 四角框，保证控件位置始终可见。
-// 参数：ready —— 由 IsVideoDisplayReady 判定的「纹理有效且 250ms 内刷新过」。
+/**
+ * @brief 现场画面预览：有图传时等比居中裁切贴纹理，无信号时画深色底 + 取景环 + 四角框。
+ * @param texture/texture_size 图传纹理与其像素尺寸；任一无效即按无信号处理。
+ * @param ready 由 IsVideoDisplayReady 判定的「纹理有效且 250ms 内刷新过」。
+ * @param inverted 是否需要 180° 方向修正（先裁切 UV 再整体翻转，方向与主画面一致）。
+ * @note 有有效帧时按源/目标宽高比做 letterbox 式居中裁切而非拉伸；无信号时保持控件位置始终可见。
+ */
 void DrawVideoPreview(ImTextureRef texture, const ImVec2 &texture_size, bool ready,
                       bool inverted, ImDrawList *dl, ImVec2 p, float width, float height,
                       const Colors &c, float s) {
@@ -117,6 +128,12 @@ void DrawVideoPreview(ImTextureRef texture, const ImVec2 &texture_size, bool rea
 
 }  // namespace
 
+/**
+ * @brief 阵容区块：2×2 四个单位块 + 右上角「N / 4 存活」。
+ * @param ally true 画我方（robot_id = slot.id），false 画敌方（slot.id + 100）。
+ * @param team_color 阵营色；本车（robot_id 与 robot_static_status 一致）额外高亮。
+ * @note 血量未知的单位按存活计数，与中栏 KPI 口径一致。
+ */
 void DrawRoster(const State &state, ImDrawList *dl, const ImVec2 p, const float width,
                 const bool ally, const Colors &c, const ImU32 team_color, const float s) {
     const bool we_red = WeAreRed(state);
@@ -131,6 +148,7 @@ void DrawRoster(const State &state, ImDrawList *dl, const ImVec2 p, const float 
     std::snprintf(right, sizeof(right), "%d / 4 存活", alive);
     SectionLabel(dl, p, width, c, ally ? "我方阵容" : "敌方阵容", right);
 
+    // 两列四行：先算半宽，再按 (i%2, i/2) 排版，行高固定 kUnitH。
     const float block_w = (width - kUnitGap * s) * 0.5f;
     const float top = p.y + kSectH * s;
     const uint32_t self_robot_id = state.robot_static_status.has_value() ? state.robot_static_status->robot_id() : 0;
@@ -147,6 +165,12 @@ void DrawRoster(const State &state, ImDrawList *dl, const ImVec2 p, const float 
     }
 }
 
+/**
+ * @brief 建筑区块：基地/前哨两行血条，并只展示第一行（基地）的控制状态徽标。
+ * @param buildings 由 OurBuildings/EnemyBuildings 投影好的两行数据。
+ * @param mirror true 时数值在左、标签在右（敌方栏镜像）。
+ * @return 区块底部的 y 坐标（含 25*s 徽标留白），供左栏继续纵向排版。
+ */
 float DrawBuildings(ImDrawList *dl, const ImVec2 p, const float width,
                     const std::array<BuildingInfo, 2> &buildings,
                     const Colors &c, const ImU32 team_color, const bool mirror, const float s) {
@@ -163,12 +187,12 @@ float DrawBuildings(ImDrawList *dl, const ImVec2 p, const float width,
         if (info.control[0] == '\0') continue;
         const float w = SoftBadge(dl, ImVec2(mirror ? bx - TextSize(info.control, 9).x - 12.0f * s : bx,
                                              y + 5.0f * s),
-                                  info.control, info.control_color, c, s);
+                                  info.control, info.control_color, s);
         if (info.extra[0] != '\0') {
             float extra_x = mirror ? bx - TextSize(info.control, 9).x - 12.0f * s
                                             - TextSize(info.extra, 9).x - 18.0f * s
                                    : bx + w + 6.0f * s;
-            SoftBadge(dl, ImVec2(extra_x, y + 5.0f * s), info.extra, c.green, c, s);
+            SoftBadge(dl, ImVec2(extra_x, y + 5.0f * s), info.extra, c.green, s);
         }
         // 只展示基地的阵地状态，避免两行徽标拥挤
         break;
@@ -176,6 +200,13 @@ float DrawBuildings(ImDrawList *dl, const ImVec2 p, const float width,
     return y + 25.0f * s;
 }
 
+/**
+ * @brief 左栏总装：阵容 → 建筑（含资源摘要）→ 现场画面，按 y 累加纵向排列。
+ * @param video_ready/video_inverted 图传就绪与方向修正，直接透传给预览。
+ * @param layout ComputeLayout 的结果，决定栏宽与列区总高度。
+ * @note 资源摘要不再单独起区块，紧跟在建筑两行之后（6*s 间距），减少一个分区标题的高度。
+ * @note 预览高度取栏底剩余空间并保底 170*s：窗口变矮时宁可溢出，也不把预览压成细带。
+ */
 void DrawLeftColumn(const State &state, const ImTextureRef video_texture, const ImVec2 &video_size,
                     const bool video_ready, const bool video_inverted, const Layout &layout,
                     ImDrawList *dl, const Colors &c, const ImU32 ours, const ImU32 theirs,
@@ -190,13 +221,17 @@ void DrawLeftColumn(const State &state, const ImTextureRef video_texture, const 
     const float next = DrawBuildings(dl, ImVec2(base.x, base.y + y), w,
                                      OurBuildings(state, WeAreRed(state), ours, theirs),
                                      c, ours, false, s);
-    y = next - base.y + kBlockGap * s;
-
+    // DrawBuildings 返回绝对 y，减去栏起点换算回栏内相对偏移。
+    y = next - base.y;
+    // 资源摘要是建筑区块的延续：只留 6*s 间距，不再另起分区标题。
+    y += 6.0f * s;
     DrawResources(state, dl, ImVec2(base.x, base.y + y), w, c, s);
-    y += (kSectH + kKvH * 2.0f + kBlockGap) * s;
+    // 两行摘要（每行 kKvH）之后回到正常块间距，再排「现场画面」。
+    y += (kKvH * 2.0f + kBlockGap) * s;
 
     SectionLabel(dl, ImVec2(base.x, base.y + y), w, c, "现场画面", "UDP 图传");
     y += kSectH * s;
+    // 剩余高度不足时保底 170*s，避免预览区在矮窗口里被压到无法辨认。
     const float preview_h = std::max(base.y + layout.col_h - (base.y + y) - 4.0f * s, 170.0f * s);
     DrawVideoPreview(video_texture, video_size, video_ready, video_inverted, dl,
                      ImVec2(base.x, base.y + y), w, preview_h, c, s);

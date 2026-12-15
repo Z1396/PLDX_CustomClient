@@ -56,23 +56,6 @@ using RoboGo::panel::ShowPanelRow;
 // 集中定义的机器人 ID 表（见 app/robot_registry.hpp）
 using RoboGo::app::robot_registry::kLoginRobotIds;
 
-// 飞镖可打击目标名（与 target_id 1~5 一一对应）。
-constexpr std::array<const char *, 5> kDartTargetNames = {
-        // target_id 1：前哨站
-        "前哨站",
-        // target_id 2：基地固定目标
-        "基地固定目标",
-        // target_id 3：基地随机固定目标
-        "基地随机固定目标",
-        // target_id 4：基地随机移动目标
-        "基地随机移动目标",
-        // target_id 5：基地末端移动目标
-        "基地末端移动目标",
-};
-
-// 补给区 Buff 的 buff_type 编号（弹药兑换需处于该 Buff 内）。
-constexpr uint32_t kAmmoExchangeBuffType = 6;
-
 /**
  * @brief 通用的 protobuf 控制消息发布器。
  * @note 思路：序列化消息后通过 MQTT 发布；序列化失败记错误日志。

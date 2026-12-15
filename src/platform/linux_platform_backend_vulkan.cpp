@@ -2,6 +2,8 @@
 //
 // 从 linux_platform_backend.cpp 拆出，Impl 声明见 linux_platform_backend_internal.hpp。
 #include "linux_platform_backend_internal.hpp"
+#include "app/perf_stats.hpp"
+#include "platform/present_config.hpp"
 
 namespace RoboGo::platform {
 
@@ -134,19 +136,40 @@ namespace RoboGo::platform {
                 // 期望的色彩空间
                 request_surface_color_space);
 
-        // 呈现模式使用 FIFO（垂直同步），创建/调整交换链窗口数据。
-        // FIFO 即垂直同步，任何实现都支持，最稳妥
-        VkPresentModeKHR present_modes[] = {VK_PRESENT_MODE_FIFO_KHR};
-        // 选出实际使用的呈现模式
+        // 按配置选择呈现模式；候选链最后一项始终是必然支持的 FIFO。
+        PresentModePreference preference = PresentModePreference::Fifo;
+        if (!ParsePresentMode(performance_settings_.present_mode, preference)) {
+            preference = PresentModePreference::Fifo;
+        }
+        const auto chain = PresentModeFallbackChain(preference);
+        std::array<VkPresentModeKHR, chain.size()> present_modes{};
+        for (std::size_t i = 0; i < chain.size(); ++i) {
+            switch (chain[i]) {
+                case PresentModePreference::FifoRelaxed:
+                    present_modes[i] = VK_PRESENT_MODE_FIFO_RELAXED_KHR; break;
+                case PresentModePreference::Mailbox:
+                    present_modes[i] = VK_PRESENT_MODE_MAILBOX_KHR; break;
+                case PresentModePreference::Immediate:
+                    present_modes[i] = VK_PRESENT_MODE_IMMEDIATE_KHR; break;
+                case PresentModePreference::Fifo:
+                default:
+                    present_modes[i] = VK_PRESENT_MODE_FIFO_KHR; break;
+            }
+        }
         main_window_data_.PresentMode = ImGui_ImplVulkanH_SelectPresentMode(
-                // 物理设备
-                physical_device_,
-                // 目标表面
-                main_window_data_.Surface,
-                // 候选呈现模式数组
-                &present_modes[0],
-                // 候选数量
-                IM_ARRAYSIZE(present_modes));
+                physical_device_, main_window_data_.Surface, present_modes.data(),
+                static_cast<int>(present_modes.size()));
+        SPDLOG_INFO("Vulkan present mode requested={} actual={} min_images={}",
+                    performance_settings_.present_mode,
+                    static_cast<int>(main_window_data_.PresentMode), min_image_count_);
+        const char *actual_name = "unknown";
+        switch (main_window_data_.PresentMode) {
+            case VK_PRESENT_MODE_FIFO_KHR: actual_name = "fifo"; break;
+            case VK_PRESENT_MODE_FIFO_RELAXED_KHR: actual_name = "fifo_relaxed"; break;
+            case VK_PRESENT_MODE_MAILBOX_KHR: actual_name = "mailbox"; break;
+            case VK_PRESENT_MODE_IMMEDIATE_KHR: actual_name = "immediate"; break;
+            default: break;
+        }
 
         // 首次创建交换链窗口数据（Vulkan 实例）
         ImGui_ImplVulkanH_CreateOrResizeWindow(instance_,
@@ -168,6 +191,8 @@ namespace RoboGo::platform {
                                               min_image_count_,
                                               // 额外创建标志 0
                                               0);
+        // 图像数要等 CreateOrResizeWindow 后才是实际值。
+        RoboGo::app::perf::RecordPresentInfo(actual_name, main_window_data_.ImageCount);
     }
 
     /**

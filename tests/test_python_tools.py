@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """tools/mock_rm_server.py 与 tools/udp_weaknet_proxy.py 的标准库自动化测试。"""
 
+import argparse
 import binascii
 import contextlib
 import copy
@@ -17,11 +18,14 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock as unittest_mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from tools import mock_rm_server as mock  # noqa: E402
+from tools import profile_video_pipeline as profiling  # noqa: E402
+from tools import summarize_metrics as metrics_summary  # noqa: E402
 from tools import udp_weaknet_proxy as weaknet  # noqa: E402
 
 
@@ -402,6 +406,86 @@ class UdpProxyTests(unittest.TestCase):
         self.assertEqual(final["event"], "final")
         for key in weaknet.STATS_KEYS:
             self.assertIn(key, final)
+
+
+class ProfilingToolsTests(unittest.TestCase):
+    def test_profile_help_and_invalid_arguments_exit_before_launch(self):
+        script = ROOT / "tools" / "profile_video_pipeline.py"
+        env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+        help_result = subprocess.run(
+            [sys.executable, "-B", str(script), "--help"],
+            cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=5)
+        self.assertEqual(help_result.returncode, 0, msg=help_result.stderr)
+        self.assertIn("--merge-upload-render", help_result.stdout)
+        self.assertIn("--gpu-timestamps", help_result.stdout)
+
+        invalid = subprocess.run(
+            [sys.executable, "-B", str(script), "--duration", "0"],
+            cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=5)
+        self.assertEqual(invalid.returncode, 2)
+        self.assertIn("--duration", invalid.stderr)
+
+        missing = subprocess.run(
+            [sys.executable, "-B", str(script), "--file", "/no/such/video.h265"],
+            cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=5)
+        self.assertEqual(missing.returncode, 2)
+        self.assertIn("回放文件不存在", missing.stderr)
+
+    def test_app_command_uses_real_options_and_optional_experimental_paths(self):
+        args = argparse.Namespace(
+            app="/tmp/RoboGo", present_mode="mailbox", ring_size=3,
+            gpu_timestamps=True, merge_upload_render=True)
+        command = profiling.build_app_command(args, 5000, "tcp://127.0.0.1:1883",
+                                               Path("/tmp/metrics.jsonl"))
+        self.assertIn("--video_port", command)
+        self.assertNotIn("--video-port", command)
+        self.assertEqual(command[command.index("--video_port") + 1], "5000")
+        self.assertEqual(command[command.index("--mqtt_server") + 1],
+                         "tcp://127.0.0.1:1883")
+        self.assertIn("--gpu-timestamps", command)
+        self.assertIn("--merge-upload-render", command)
+
+    def test_stop_process_terminates_and_is_idempotent(self):
+        proc = subprocess.Popen([sys.executable, "-B", "-c", "import time; time.sleep(30)"])
+        try:
+            code = profiling.stop_process(proc, timeout=2)
+            self.assertNotEqual(code, 0)
+            self.assertEqual(profiling.stop_process(proc, timeout=2), code)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+    def test_metrics_summary_filters_invalid_gpu_samples_and_writes_markdown(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            jsonl = root / "metrics.jsonl"
+            rows = [
+                {"frame_ms": 99.0, "gpu_render_ms": 50.0},
+                {"frame_ms": 10.0, "gpu_render_ms": -1.0,
+                 "upload_skipped": 0, "present_mode": "fifo"},
+                {"frame_ms": 20.0, "gpu_render_ms": 8.0,
+                 "upload_skipped": 2, "present_mode": "fifo"},
+            ]
+            jsonl.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
+            markdown = root / "summary.md"
+            output = io.StringIO()
+            old_stdout = sys.stdout
+            try:
+                sys.stdout = output
+                with contextlib.redirect_stderr(io.StringIO()):
+                    with unittest_mock.patch.object(
+                            sys, "argv", ["summarize_metrics.py", str(jsonl),
+                                          "--warmup", "1", "--markdown", str(markdown)]):
+                        self.assertEqual(metrics_summary.main(), 0)
+            finally:
+                sys.stdout = old_stdout
+            result = json.loads(output.getvalue())
+            self.assertEqual(result["samples"], 2)
+            self.assertAlmostEqual(result["frame_ms"]["mean"], 15.0)
+            self.assertAlmostEqual(result["gpu_render_ms"]["mean"], 8.0)
+            self.assertEqual(result["counters"]["upload_skipped"], 2)
+            self.assertIn("frame_ms", markdown.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

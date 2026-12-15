@@ -110,7 +110,7 @@ void DrawAirTab(const State &state, ImDrawList *dl, ImVec2 p, float width,
     AddText(dl, ImVec2(p.x + 2.0f * s, p.y + 2.0f * s), found ? c.green : c.dim, status, 11.5f);
     // 「仅监视」徽标：空中系统 2027 起全自动、没有下行指令，用徽标与另两个可操作模式区分。
     SoftBadge(dl, ImVec2(p.x + width - TextSize("仅监视", 9).x - 18.0f * s, p.y),
-              "仅监视", kModeThemes[2].accent, c, s);
+              "仅监视", kModeThemes[2].accent, s);
 
     GridButton("紧急停桨", p, width, row_h, gap, 3, 1, 0, 1, ButtonKind::Ghost, false,
                "2027 协议未提供空中系统下行指令；紧急停桨只能由遥控器执行。", []() {});

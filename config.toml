@@ -1,0 +1,39 @@
+# RoboGo 配置（由客户端自动生成，可手工编辑）
+# 位置：与 RoboGo 可执行文件同目录
+
+[mqtt]
+server = "127.0.0.1:3333"
+# 下行队列上限 1~65536；仅位置/路径状态合并最新值，可靠消息背压不丢弃。
+queue_capacity = 4096
+messages_per_frame = 2048
+
+[radar]
+wire_format = "nested"
+
+[video]
+# 纹理环槽数 3~6，默认 4；弱 GPU/显存紧张时可设为 3。
+ring_size = 4
+# 显示队列达到该深度后，在 YUV→RGBA 转换前丢帧，范围 1~3。
+drop_watermark = 2
+# 上传槽时间线等待预算 0~1ms；超时保留当前纹理并跳过新帧。
+upload_wait_ms = 1.0
+zero_copy = "auto"
+
+[render]
+# fifo / fifo_relaxed / mailbox / immediate；不支持时自动回退。
+present_mode = "fifo"
+# 交换链最小图像数 2~4，实际数量由驱动决定。
+min_images = 2
+# GPU timestamp 诊断默认关闭，开启后有少量查询/读回开销。
+gpu_timestamps = false
+# 实验性：时间线路径把视频拷贝并入主渲染提交；fence 回退仍独立提交。
+merge_upload = false
+
+[metrics]
+# 默认关闭；开启后由后台线程写 JSONL 并按大小轮转。
+jsonl = false
+path = "logs/metrics.jsonl"
+interval_ms = 1000
+max_bytes = 8388608
+backup_count = 3
+

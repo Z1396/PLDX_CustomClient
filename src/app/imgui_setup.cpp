@@ -58,7 +58,8 @@ void LoadEmbeddedImGuiFont() {
     // 字体数据由内嵌常量持有，不交由图集释放，避免重复释放
     font_config.FontDataOwnedByAtlas = false;
     // 从内存缓冲直接构建字体图集并返回 ImFont 句柄
-    ImFont *font = io.Fonts->AddFontFromMemoryTTF(
+    // [[maybe_unused]]：Release 构建下 IM_ASSERT 展开为空，避免这里的赋值被报未使用
+    [[maybe_unused]] ImFont *font = io.Fonts->AddFontFromMemoryTTF(
             // 内嵌字体数据指针(去掉 const 以适配 API)
             const_cast<unsigned char *>(embedded_zcool_font_data),
             // 字体数据字节长度

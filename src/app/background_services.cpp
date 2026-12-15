@@ -10,10 +10,12 @@ extern "C" {
 #include <readerwriterqueue.h>
 
 #include "app/serial_bridge.hpp"
+#include "app/video_flow_policy.hpp"
 #include "app/video_frame_converter.hpp"
 #include "io/command_actions.hpp"
 #include "io/command_service.hpp"
 #include "io/mqtt_client.hpp"
+#include "io/mqtt_message_queue.hpp"
 #include "io/serial_controller.hpp"
 #include "logging/logging.hpp"
 #include "main_window.hpp"
@@ -29,15 +31,18 @@ extern "C" {
 
 namespace RoboGo::app {
 
-// 视频帧队列上限：UI 线程每帧只取最新一帧，中间的全是垃圾。
-// 留 4 帧是为了容忍渲染偶尔卡顿一两帧；再多就是纯粹的内存占用（每帧约 8MB）。
-// 为什么必须有上限：拖窗口/切全屏时系统消息循环可能阻塞渲染循环好几秒，而解码线程仍在 60fps 产帧，
-// 无界队列会以每秒 500MB 的速度涨上去（拖 3 秒就是 1.4GB）。
+// 无界 MQTT 队列已由 MqttMessageQueue 的有界容量替代；视频队列仍固定最多 4 帧。
+// 视频每帧约 8MB，上限用于防止拖窗口时解码线程无限堆积。
 constexpr std::size_t kMaxQueuedVideoFrames = 4;
 
 // BackgroundServices —— 汇总所有后台线程与网络/视频服务：
 // IO 线程(Asio)、MQTT 客户端、UDP 视频流管理器，以及串口控制器；
 // 主线程通过本类取出消息与最新视频帧。
+// 线程模型：
+//   · 主线程：ProcessMessages / TakeLatestVideoFrame / ReleaseUdpVideoFrame / 查询类接口；
+//   · IO 线程：MQTT 下行回调（只入队）、串口帧回调（解码成键鼠注入）；
+//   · 视频 IO + 解码线程：UDP 收包、重组、解码与 RGBA 转换，结果入视频帧队列；
+//   · 自测线程：仅 --video-test 时存在，按 60fps 向同一队列灌合成帧。
 // 生命周期与 RunApplication 中的作用域块绑定，退出时析构即停服
 struct BackgroundServices::Impl {
 // 构造初始化各组件，之后由主循环调用 ProcessMessages / TakeLatestVideoFrame 等接口
@@ -51,8 +56,13 @@ public:
         // 图传方向开关：从启动参数取初值，绘制时统一按它翻转 UV
         :
             udp_video_inverted_(options.invert_udp_video),
+            video_drop_watermark_(static_cast<std::size_t>(options.performance.video_drop_watermark)),
+            message_queue_(static_cast<std::size_t>(options.performance.mqtt_queue_capacity)),
+            mqtt_messages_per_frame_(static_cast<std::size_t>(options.performance.mqtt_messages_per_frame)),
             // UDP 帧转换器：YUV->RGBA 与像素缓冲池
             udp_frame_converter_(),
+            // 有界帧队列引用转换器回收缓冲，容量与旧队列上限一致。
+            video_frame_queue_(udp_frame_converter_, kMaxQueuedVideoFrames),
             // MQTT 客户端：连接裁判系统；收到消息时投递到主线程消息队列。
             // 共用本类的 io_context
             mqtt_client_(io_context_,
@@ -62,8 +72,12 @@ public:
                         options.mqtt_port,
                         // 下行报文回调(在 IO 线程执行)
                         [this](const std::string &topic, const std::string &payload) {
-                            // (topic, payload) 原样入队
-                            message_queue_.emplace(topic, payload); },
+                            // RobotPathPlanInfo 是触发式完整路径，中间计划也可能有意义，不参与覆盖。
+                            const bool coalescible = topic == "RobotPosition";
+                            if (!message_queue_.Enqueue({topic, payload}, coalescible)) {
+                                SPDLOG_DEBUG("MQTT 下行队列已停止，拒绝 topic={}", topic);
+                            }
+                        },
                         // 下行订阅 QoS1；--mqtt-qos0 回退
                         options.mqtt_subscribe_qos1),
                         
@@ -74,6 +88,14 @@ public:
                                     boost::asio::ip::udp::endpoint(boost::asio::ip::udp::v4(), options.parsed_video_port),
                                     [this](const AVFrame *frame,
                                            std::chrono::steady_clock::time_point reassembled_at) {
+                // 队列已经超过高水位时，后续帧大概率会在显示前被“只取最新”丢掉。
+                // 在昂贵的 YUV→RGBA 与 8MB 拷贝之前丢帧；这里不触碰解码器状态或参数集。
+                if (ShouldDropBeforeConvert(video_frame_queue_.depth(),
+                                            video_drop_watermark_)) {
+                    perf::AddPreconvertDropped();
+                    perf::AddDroppedFrame();
+                    return;
+                }
                 auto video_frame = udp_frame_converter_.Convert(frame);
                 if (video_frame.has_value()) {
                     video_frame->reassembled_at = reassembled_at;
@@ -222,21 +244,20 @@ public:
      */
     // 每帧调用一次，必须取空以免积压
     void ProcessMessages(State &state) {
-        // 消费前积压：持续 >0 说明下行到达快过主线程消化
-        perf::RecordMqttQueue(message_queue_.size_approx());
-        // 复用的出参，避免每条消息都构造新对象
-        std::pair<std::string, std::string> message;
-        // 直到队列取空
-        while (message_queue_.try_dequeue(message)) {
-            // 状态引用，避免拷贝
-            HandleMqttMessage(state,
-                            // 客户端引用，避免拷贝
-                            mqtt_client_,
-                            // 话题，避免拷贝
-                            message.first,
-                            // 消息，引用，避免拷贝
-                            message.second);
+        const auto before = message_queue_.stats();
+        perf::RecordMqttQueue(static_cast<int>(before.depth));
+        perf::RecordMqttQueueStats(before.merged, before.backpressure_waits,
+                                   before.stopped_enqueue);
+        // 每帧设置解析预算，避免异常流量导致一次 ProcessMessages 长时间占用主线程。
+        // 未处理的可靠/状态消息保留在有界队列中，后续帧继续消费。
+        const auto messages = message_queue_.Drain(mqtt_messages_per_frame_);
+        for (const auto &message : messages) {
+            HandleMqttMessage(state, mqtt_client_, message.first, message.second);
         }
+        const auto after = message_queue_.stats();
+        perf::RecordMqttQueue(static_cast<int>(after.depth));
+        perf::RecordMqttQueueStats(after.merged, after.backpressure_waits,
+                                   after.stopped_enqueue);
     }
 
     /**
@@ -244,41 +265,26 @@ public:
      */
     // 无新帧时返回 nullopt
     std::optional<VideoFrame> TakeLatestVideoFrame() {
-        // 复用统一的"取最新"逻辑
-        auto latest = TakeLatestFrame(video_frame_queue_);
-        if (latest.has_value() && latest->reassembled_at.time_since_epoch().count() != 0) {
-            perf::RecordDisplayedFrame(latest->reassembled_at);
-        }
-        return latest;
+        // 复用统一的"取最新"逻辑。
+        // 注意：这里不再记录 DisplayedFrames——取帧后可能因 BeginFrame 跳过/上传失败而未上屏，
+        // 显示计数由应用层在本次上传帧走完 RenderFrame 调用后记录。
+        return video_frame_queue_.TakeLatest();
     }
 
-    void ClearVideoFrameQueue() {
-        VideoFrame discarded;
-        while (video_frame_queue_.try_dequeue(discarded)) {
-            udp_frame_converter_.ReleaseFrame(std::move(discarded));
-        }
-    }
+    /**
+     * @brief 丢弃队列中所有待显示的 UDP 帧，并把缓冲归还帧池。
+     * @note 由视频流管理器在"重置流状态"时回调（断流重建/切换解码器）。
+     *       回调在解码线程执行，而主线程也会出队；ReaderWriterQueue 只支持单消费者，
+     *       因此所有出队/清空必须共用 video_queue_mutex_，不能假定主线程正在取帧。
+     */
+    void ClearVideoFrameQueue() { video_frame_queue_.Clear(); }
 
     /**
      * @brief 把一帧 UDP 视频放进队列；队列已满时丢掉最旧的一帧并把它的缓冲还回池。
      */
     void PushUdpVideoFrame(VideoFrame frame) {
-        // 到上限
-        while (video_frame_queue_.size_approx() >= kMaxQueuedVideoFrames) {
-            // 承载被丢弃的旧帧
-            VideoFrame discarded;
-            // size_approx 只是近似，可能实际已空
-            if (!video_frame_queue_.try_dequeue(discarded)) {
-                // 避免死循环
-                break;
-            }
-            // 计入丢帧统计
-            RoboGo::app::perf::AddDroppedFrame();
-            // 缓冲回收，不浪费这次分配
-            udp_frame_converter_.ReleaseFrame(std::move(discarded));
-        }
-        // 入队新帧
-        video_frame_queue_.emplace(std::move(frame));
+        const std::size_t dropped = video_frame_queue_.Push(std::move(frame));
+        if (dropped > 0) RoboGo::app::perf::AddDroppedFrame();
     }
 
     /**
@@ -289,7 +295,7 @@ public:
     /**
      * @brief 查询 UDP 视频队列当前积压（供性能面板显示）。
      */
-    [[nodiscard]] int UdpVideoQueueDepth() const { return video_frame_queue_.size_approx(); }
+    [[nodiscard]] int UdpVideoQueueDepth() const { return video_frame_queue_.depth(); }
 
     /**
      * @brief 查询视频帧池当前借出的缓冲数（供性能面板显示）。
@@ -366,6 +372,8 @@ public:
         }  // 结束自检线程回收
         // 停串口：关端口即可，挂起的异步读会立刻以 operation_aborted 返回
         serial_controller_.Stop();
+        // 先停止 MQTT 入队并唤醒可能因满队列阻塞的 IO 回调，再停止客户端和 IO 线程。
+        message_queue_.Stop();
         // 停止 MQTT
         mqtt_client_.stop();
         // 停止 UDP 视频接收与解码线程
@@ -387,43 +395,21 @@ public:
 
 // 内部工具与成员
 private:
-    /**
-     * @brief 从队列中取出最后一帧(排空队列，仅保留最新)。
-     */
-    // 非静态：被顶掉的旧帧要归还帧池
-    std::optional<VideoFrame> TakeLatestFrame(moodycamel::ReaderWriterQueue<VideoFrame> &queue) {
-        // 为空表示队列本来就空
-        std::optional<VideoFrame> latest_frame;
-        // 复用的中转对象
-        VideoFrame video_frame;
-        // try_dequeue 是**非阻塞**接口：队列空时立即返回 false，不会卡住调用线程。
-        // （要阻塞等新帧得用 wait_dequeue，这里是刻意不等的——渲染线程不能被视频饿死。）
-        // 持续取，直到取空
-        while (queue.try_dequeue(video_frame)) {
-            // 还没上屏就被更新的帧顶掉
-            if (latest_frame.has_value()) {
-                // 归还缓冲，避免帧池借出计数虚增
-                udp_frame_converter_.ReleaseFrame(std::move(*latest_frame));
-            }
-            // 始终用更新的帧覆盖
-            latest_frame = std::move(video_frame);
-        }
-        // 返回最后一帧(可能为空)
-        return latest_frame;
-    }
-
     // Asio 事件循环（MQTT/串口）
     boost::asio::io_context io_context_;
     // 视频专用 Asio 事件循环（UDP 收包）
     boost::asio::io_context video_io_context_;
-    // MQTT 消息队列
-    moodycamel::ReaderWriterQueue<std::pair<std::string, std::string>> message_queue_;
-    // UDP 视频帧队列
-    moodycamel::ReaderWriterQueue<VideoFrame> video_frame_queue_;
+    // MQTT 消息队列在下方性能参数区声明，确保与构造初始化顺序一致。
     // UDP 视频是否按 180° 显示（只影响绘制 UV）
     std::atomic<bool> udp_video_inverted_{false};
-    // YUV->RGBA 转换器
+    // Convert 前队列高水位；MQTT 队列与每帧消费预算均由启动配置固定。
+    std::size_t video_drop_watermark_ = 2;
+    RoboGo::io::MqttMessageQueue message_queue_;
+    std::size_t mqtt_messages_per_frame_ = 2048;
+    // YUV->RGBA 转换器；必须先于下面的帧队列构造、后于帧队列析构。
     VideoFrameConverter udp_frame_converter_;
+    // UDP 帧队列有上限，取帧只保留最新；入队、取最新和 codec 切换清空共用同一互斥边界。
+    VideoFrameQueue video_frame_queue_{udp_frame_converter_, kMaxQueuedVideoFrames};
     // MQTT 客户端
     RoboGo::io::MqttClient mqtt_client_;
     // UDP 视频流管理器
@@ -444,45 +430,94 @@ private:
     bool stopped_ = false;
 };
 
+/**
+ * @brief 构造后台服务：按启动选项创建 MQTT 客户端、UDP 视频链路、可选串口与两条 IO 线程。
+ * @param options 解析后的启动参数；串口名为空/端口为 0 等缺省值表示不启用对应服务。
+ * @note 具体工作在 Impl 的初始化列表中完成；构造本身不抛异常，单个组件失败会降级（只记日志）。
+ */
 BackgroundServices::BackgroundServices(const LaunchOptions &options)
     : impl_(std::make_unique<Impl>(options)) {}
 
+/**
+ * @brief 析构：停止全部后台服务并回收线程（内部 Stop 幂等，重复调用安全）。
+ * @note 必须早于 Graphics/PlatformBackend 销毁，避免后台回调再访问已释放的图形资源。
+ */
 BackgroundServices::~BackgroundServices() {
     impl_->Stop();
 }
 
+/**
+ * @brief 返回 MQTT 客户端引用，供主线程发布指令、查询连接状态。
+ * @return 引用在 BackgroundServices 生命周期内始终有效。
+ * @note 不要在后台线程持有该引用跨越 Stop()；Stop 后客户端不再可用。
+ */
 RoboGo::io::MqttClient &BackgroundServices::mqtt_client() {
     return impl_->mqtt_client();
 }
 
+/**
+ * @brief 设置 UDP 视频是否按 180° 方向显示（写原子开关，下一帧绘制生效）。
+ * @param enabled true=翻转显示，false=正常方向；只影响绘制 UV，不改视频数据。
+ * @note 线程安全：可在 UI 线程调用，绘制线程读。
+ */
 void BackgroundServices::SetUdpVideoInverted(const bool enabled) {
     impl_->SetUdpVideoInverted(enabled);
 }
 
+/**
+ * @brief 查询 UDP 视频当前是否按 180° 方向显示。
+ */
 bool BackgroundServices::IsUdpVideoInverted() const {
     return impl_->IsUdpVideoInverted();
 }
 
+/**
+ * @brief 消费所有已到达的 MQTT 下行消息并写入 State。
+ * @param state 主线程的全局状态；本函数只做解析与字段写入，不做重活。
+ * @note 必须由主线程每帧调用一次并取空队列，否则消息会持续积压（队列无界）。
+ */
 void BackgroundServices::ProcessMessages(State &state) {
     impl_->ProcessMessages(state);
 }
 
+/**
+ * @brief 取出最新一帧 UDP 视频；队列为空时返回 nullopt。
+ * @return 最新帧（持有像素缓冲，用完必须调用 ReleaseUdpVideoFrame 归还）。
+ * @note 主线程调用；内部会丢弃积压的旧帧并归还其缓冲，同时记录出帧延迟。
+ */
 std::optional<VideoFrame> BackgroundServices::TakeLatestVideoFrame() {
     return impl_->TakeLatestVideoFrame();
 }
 
+/**
+ * @brief 把用完的 UDP 帧缓冲归还帧池。
+ * @param frame 由 TakeLatestVideoFrame 取出的帧（右值移动，调用后不应再使用）。
+ * @note 必须与 TakeLatestVideoFrame 成对调用，否则帧池借出计数会持续增长、最终退化为每帧新分配。
+ */
 void BackgroundServices::ReleaseUdpVideoFrame(VideoFrame &&frame) {
     impl_->ReleaseUdpVideoFrame(std::move(frame));
 }
 
+/**
+ * @brief 查询 UDP 视频队列当前积压帧数（近似值，供性能面板显示）。
+ * @note 只读快照，不代表精确值；持续大于 2 说明解码产出快于渲染消费。
+ */
 int BackgroundServices::UdpVideoQueueDepth() const {
     return impl_->UdpVideoQueueDepth();
 }
 
+/**
+ * @brief 查询视频帧池当前借出的缓冲数（供性能面板观察是否有泄漏）。
+ */
 int BackgroundServices::VideoPoolInUse() const {
     return impl_->VideoPoolInUse();
 }
 
+/**
+ * @brief 停止所有后台服务与线程；幂等，可重复调用。
+ * @note 顺序：解绑指令门面 → 停自检线程 → 停串口 → 停 MQTT → 停视频链路 → join 两条 IO 线程。
+ *       顺序不可随意调换，否则线程可能访问已析构的客户端或执行器。
+ */
 void BackgroundServices::Stop() {
     impl_->Stop();
 }

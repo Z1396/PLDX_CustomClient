@@ -1,0 +1,7 @@
+cuda_pixfmt=117
+cuda_headers=0
+cuda_hwcontext=0 (available)
+vaapi_hwcontext=-12 (unavailable)
+vulkan_physical_devices=1
+device[0]=llvmpipe (LLVM 20.1.2, 256 bits) type=4 api=1.4.318
+  external_memory_fd=1 external_semaphore_fd=0 dma_buf=1 drm_format_modifier=0 image_format_list=1

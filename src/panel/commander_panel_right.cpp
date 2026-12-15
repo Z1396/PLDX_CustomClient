@@ -1,4 +1,6 @@
-// commander_panel_right.cpp：指挥台右栏（敌方阵容 / 建筑 / 指令区 / 链路状态）。
+// commander_panel_right.cpp：指挥台右栏（敌方阵容 / 建筑 / 指令区）。
+//
+// 链路状态（MQTT/图传/雷达）已并入顶栏的紧凑状态指示，右栏只保留操作相关内容。
 #include "commander_panel_internal.hpp"
 #include "commander_panel_controls.hpp"
 #include "commander_panel_layout.hpp"
@@ -6,13 +8,10 @@
 #include "imgui.h"
 // WeAreRed
 #include "app/team_util.hpp"
-// 链路状态读取
-#include "io/mqtt_client.hpp"
 #include "ui/hud_primitives.hpp"
 // Tint
 #include "ui/theme.hpp"
 
-#include <algorithm>
 #include <cstdio>
 
 namespace RoboGo::panel::detail {
@@ -122,45 +121,9 @@ void DrawCommandDeck(const State &state, ImDrawList *dl, ImVec2 p, float width,
     AddTextRightAligned(dl, rq.x - 12.0f * s, rp.y + 10.0f * s, c.dim, "链路正常", 10.5f);
 }
 
-/**
- * @brief 画链路状态卡（裁判系统 / MQTT / 图传 / 雷达 / 标记下发）。
- * @note 连接态由 MqttClient 的原子量无锁读取，图传态由调用方传入的 video_ready 决定。
- */
-void DrawLinkStatus(const State &state, RoboGo::io::MqttClient &mqtt_client,
-                    bool video_ready, ImDrawList *dl, ImVec2 p, float width, float height,
-                    const Colors &c, float s) {
-    const ImVec2 q(p.x + width, p.y + height);
-    Card(dl, p, q, c, kCardRadius * s, c.surface);
-    SectionLabel(dl, ImVec2(p.x + 14.0f * s, p.y + 12.0f * s), width - 28.0f * s, c, "链路状态", "实时");
-
-    const bool connected = mqtt_client.get_connection_state() == RoboGo::io::MqttClient::ConnectionState::Connected;
-    const char *rows[4][2] = {
-            {"裁判系统", connected ? "在线" : "离线"},
-            {"MQTT", "QoS1"},
-            {"图传", video_ready ? "已连接" : "无信号"},
-            {"雷达", state.radar_info_to_client.has_value() ? "已同步" : "等待数据"},
-    };
-    float y = p.y + 34.0f * s;
-    for (const auto &row : rows) {
-        KvRow(dl, ImVec2(p.x + 14.0f * s, y), width - 28.0f * s, c, row[0], row[1], s);
-        y += 21.0f * s;
-    }
-    KvRow(dl, ImVec2(p.x + 14.0f * s, y), width - 28.0f * s, c, "标记下发", "全队（含哨兵）", s);
-    const float note_y = y + 22.0f * s;
-    if (note_y + 42.0f * s <= q.y - 6.0f * s) {
-        AddText(dl, ImVec2(p.x + 14.0f * s, note_y), c.dim,
-                "命中固定目标不造成群体扣血；", 10.5f);
-        AddText(dl, ImVec2(p.x + 14.0f * s, note_y + 15.0f * s), c.dim,
-                "4 发全中会触发对方基地护甲展开。", 10.5f);
-        AddText(dl, ImVec2(p.x + 14.0f * s, note_y + 30.0f * s), c.dim,
-                "空中系统 2027 起全自动，仅做状态监视。", 10.5f);
-    }
-}
-
 }  // namespace
 
-void DrawRightColumn(const State &state, RoboGo::io::MqttClient &mqtt_client,
-                     const bool video_ready, const Layout &layout, ImDrawList *dl,
+void DrawRightColumn(const State &state, const Layout &layout, ImDrawList *dl,
                      const Colors &c, const ImU32 ours, const ImU32 theirs, const float s) {
     const ImVec2 base = At(layout, layout.right_x, layout.col_y);
     const float w = layout.right_w;
@@ -174,12 +137,18 @@ void DrawRightColumn(const State &state, RoboGo::io::MqttClient &mqtt_client,
                                      c, theirs, true, s);
     y = next - base.y + kBlockGap * s;
 
+    // 指令页签是右栏的主要操作区；链路状态已并入顶栏，不再单独占一张卡片。
     DrawCommandDeck(state, dl, ImVec2(base.x, base.y + y), w, c, s);
     y += (kSectH + 25.0f + 9.0f + (29.0f + 6.0f) * 4.0f + 34.0f + 12.0f) * s;
 
-    const float link_h = std::max(base.y + layout.col_h - (base.y + y) - 4.0f * s, 140.0f * s);
-    DrawLinkStatus(state, mqtt_client, video_ready, dl,
-                   ImVec2(base.x, base.y + y), w, link_h, c, s);
+    // 底部规则提示：原链路卡里的说明保留为纯文本（不占卡片），空间不足时自动省略。
+    // 右栏较窄，拆成三行短句，避免长句被窗口边缘裁掉。
+    const float note_top = base.y + layout.col_h - 46.0f * s;
+    if (note_top > base.y + y + 40.0f * s) {
+        AddText(dl, ImVec2(base.x, note_top), c.dim, "命中固定目标不扣群体血；", 10.0f);
+        AddText(dl, ImVec2(base.x, note_top + 14.0f * s), c.dim, "4 发全中触发对方护甲展开。", 10.0f);
+        AddText(dl, ImVec2(base.x, note_top + 28.0f * s), c.dim, "空中系统全自动，仅监视。", 10.0f);
+    }
 }
 
 }  // namespace RoboGo::panel::detail

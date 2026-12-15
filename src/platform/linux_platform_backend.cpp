@@ -33,12 +33,27 @@ namespace RoboGo::platform {
      * @note 思路：UDP/自定义视频走双缓冲动态纹理，小地图走静态纹理。
      * @return true 上传成功，false 槽位不支持或上传失败。
      */
-    [[nodiscard]] bool PlatformBackend::Impl::UploadTexture(const RoboGo::app::TextureSlot slot, const RoboGo::app::VideoFrame &frame) {
-        if (slot != RoboGo::app::TextureSlot::UdpVideo) {
-            return false;
+    [[nodiscard]] PlatformBackend::VideoUploadResult PlatformBackend::Impl::UploadTexture(
+            const RoboGo::app::TextureSlot slot, const RoboGo::app::VideoFrame &frame,
+            const double wait_timeout_ms) {
+        if (slot != RoboGo::app::TextureSlot::UdpVideo || textures_ == nullptr) {
+            return PlatformBackend::VideoUploadResult::Failed;
         }
-        return textures_ && textures_->UploadVideoFrame(frame);
-    }  // 结束 UploadTexture（视频帧重载）
+        const auto timeout_ns = static_cast<std::uint64_t>(
+                std::max(0.0, wait_timeout_ms) * 1'000'000.0);
+        const auto result = textures_->UploadVideoFrame(
+                frame, timeout_ns, gpu_timestamps_.enabled() ? gpu_timestamps_.pool_handle()
+                                                             : VK_NULL_HANDLE,
+                gpu_timestamps_.enabled() ? gpu_timestamps_.upload_first_query() : 0);
+        using DetailResult = RoboGo::platform::detail::VulkanTextureManager::UploadResult;
+        if (result == DetailResult::Uploaded) {
+            // 只有成功上传（而非超时跳过）才允许读取本槽 upload query。
+            if (gpu_timestamps_.enabled()) gpu_timestamps_.MarkUploadRecorded();
+            return VideoUploadResult::Uploaded;
+        }
+        if (result == DetailResult::Skipped) return VideoUploadResult::Skipped;
+        return VideoUploadResult::Failed;
+    }
 
     /**
      * @brief 从解码后的图像上传纹理（仅小地图槽支持该重载）。
@@ -68,8 +83,8 @@ const char *PlatformBackend::application_name() const {
     return impl_->application_name();
 }
 
-bool PlatformBackend::Initialize() {
-    return impl_->Initialize();
+bool PlatformBackend::Initialize(const app::PerformanceSettings &performance) {
+    return impl_->Initialize(performance);
 }
 
 void PlatformBackend::Shutdown() {
@@ -92,8 +107,10 @@ void PlatformBackend::SetGameInputCapture(const bool enabled) {
     impl_->SetGameInputCapture(enabled);
 }
 
-bool PlatformBackend::UploadTexture(const app::TextureSlot slot, const app::VideoFrame &frame) {
-    return impl_->UploadTexture(slot, frame);
+PlatformBackend::VideoUploadResult PlatformBackend::UploadTexture(
+        const app::TextureSlot slot, const app::VideoFrame &frame,
+        const double wait_timeout_ms) {
+    return impl_->UploadTexture(slot, frame, wait_timeout_ms);
 }
 
 bool PlatformBackend::UploadTexture(const app::TextureSlot slot,

@@ -1,7 +1,8 @@
-// protocol_panel.cpp：F3 协议调试页实现。
+// protocol_panel.cpp：F3 协议调试页实现（主视口偏左上方的浮窗，每帧 UI 线程调用）。
 //
 // 数据全部来自主线程：到达/解析统计由 mqtt::SnapshotProtocolRuntime 提供，
 // 订阅 QoS 与重连状态直接读 MqttClient 的线程安全快照。
+// 布局：8 列 topic 运行统计表 + 指令审计/消息元数据两个可折叠明细表；F3 在非文本输入态切换显隐。
 #include "protocol_panel.hpp"
 #include <unordered_map>
 
@@ -21,10 +22,15 @@ namespace {
 // F3 开关状态：提到文件作用域，供 IsProtocolPanelVisible() 查询（盲操覆盖层要让位）。
 bool g_protocol_panel_visible = false;
 
+/**
+ * @brief 用 string_view 绘制纯文本，不解释 '%'、不做拷贝。
+ * @note 思路：TextUnformatted 接收首尾指针，直接传 string_view 可避免每帧构造 std::string。
+ */
 void TextStringView(const std::string_view text) {
     ImGui::TextUnformatted(text.data(), text.data() + text.size());
 }
 
+// 速率着色：0 速率（含无数据）用中性灰，避免把「没在发」误读成故障；有速率统一用绿色。
 ImVec4 RateColor(const double rate) {
     if (rate <= 0.0) return ImVec4(0.72f, 0.75f, 0.80f, 1.0f);
     return ImVec4(0.55f, 0.85f, 0.62f, 1.0f);
@@ -37,7 +43,14 @@ namespace {
 using TopicSubscriptionMap =
         std::unordered_map<std::string, RoboGo::io::MqttClient::TopicSubscription>;
 
-// 赛前自检：MQTT/订阅、HEVC 解码器、比赛数据、本机实时数据。
+/**
+ * @brief 赛前自检区：MQTT/订阅、HEVC 解码器、比赛数据、本机实时数据四行 PASS/FAIL。
+ * @param state 只读全局状态，用 timed.Query 判断 GameStatus/RobotDynamicStatus 是否过期。
+ * @param mqtt_client 只读连接状态，Connected 才算通过。
+ * @param subscriptions SUBACK 结果列表，用于统计失败项与 QoS1 项数。
+ * @param now 本帧统一时间基准，避免同一行内多次取 clock 造成判定不一致。
+ * @note 订阅总数阈值 23 写死，与当前下行订阅集合保持一致；新增订阅需要同步修改这一处。
+ */
 void DrawSelfCheck(const State &state, RoboGo::io::MqttClient &mqtt_client,
                    const std::vector<RoboGo::io::MqttClient::TopicSubscription> &subscriptions,
                    const std::chrono::steady_clock::time_point now) {
@@ -58,6 +71,7 @@ void DrawSelfCheck(const State &state, RoboGo::io::MqttClient &mqtt_client,
     const auto dynamic_timing = state.timed.Query("RobotDynamicStatus", now);
     const bool decoder_ready = RoboGo::video::VideoDecoder::IsCodecCompiled(
             RoboGo::video::VideoCodec::Hevc);
+    // 统一行格式：彩色 [PASS/FAIL] + 名称 + 灰色详情，方便一眼扫出失败项。
     const auto check_line = [](const char *name, const bool ok, const char *detail) {
         ImGui::TextColored(ok ? ImVec4(0.55f, 0.85f, 0.62f, 1.0f)
                               : ImVec4(0.95f, 0.42f, 0.42f, 1.0f),
@@ -77,7 +91,13 @@ void DrawSelfCheck(const State &state, RoboGo::io::MqttClient &mqtt_client,
                RoboGo::state::ToString(dynamic_timing.validity));
 }
 
-// 下行 topic 运行统计表：到达、最近到达、时效、10s 速率、解析失败、SUBACK、摘要。
+/**
+ * @brief 下行 topic 运行统计表：到达、最近到达、时效、10s 速率、解析失败、SUBACK、摘要。
+ * @param snapshot 协议运行统计的只读快照，按 topic 记录计数、速率与最近字段摘要。
+ * @param subscription_by_topic 订阅状态按 topic 建好的索引，供 SUBACK/QoS 列 O(1) 查询。
+ * @param scale DPI 缩放；表高固定 360*scale，列宽按 StretchProp 比例分配。
+ * @note 只列 direction==Downstream 的条目；metadata 为空（未注册 topic）直接跳过。
+ */
 void DrawTopicRuntimeTable(const State &state, const mqtt::ProtocolRuntimeSnapshot &snapshot,
                            const TopicSubscriptionMap &subscription_by_topic,
                            const std::chrono::steady_clock::time_point now, const float scale) {
@@ -86,6 +106,7 @@ void DrawTopicRuntimeTable(const State &state, const mqtt::ProtocolRuntimeSnapsh
     const ImGuiTableFlags table_flags = ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_RowBg |
                                         ImGuiTableFlags_SizingStretchProp |
                                         ImGuiTableFlags_ScrollY;
+    // BeginTable 返回 false（表被裁剪或空间不足）时直接返回，此时无需再调用 EndTable。
     if (!ImGui::BeginTable("##protocol_runtime", 8, table_flags,
                            ImVec2(0.0f, 360.0f * scale))) {
         return;
@@ -101,6 +122,7 @@ void DrawTopicRuntimeTable(const State &state, const mqtt::ProtocolRuntimeSnapsh
     ImGui::TableSetupColumn("最近字段摘要", ImGuiTableColumnFlags_WidthStretch, 3.0f);
     ImGui::TableHeadersRow();
 
+    // 统计表只关心下行 topic：上行条目没有本地解析统计，未登记的 topic 也没有固定列语义。
     for (const mqtt::TopicRuntimeSnapshot &entry : snapshot.topics) {
         if (entry.metadata == nullptr ||
             entry.metadata->direction != protocol::MessageDirection::Downstream) {
@@ -122,6 +144,7 @@ void DrawTopicRuntimeTable(const State &state, const mqtt::ProtocolRuntimeSnapsh
         }
 
         ImGui::TableNextColumn();
+        // 时效四态：Fresh 绿、Stale 琥珀并显示秒数、Lost 红、Unknown 灰（尚未收到过）。
         const auto timing = state.timed.Query(entry.metadata->topic, now);
         switch (timing.validity) {
             case RoboGo::state::DataValidity::Fresh:
@@ -172,7 +195,12 @@ void DrawTopicRuntimeTable(const State &state, const mqtt::ProtocolRuntimeSnapsh
     ImGui::EndTable();
 }
 
-// 指令审计：最近 20 条，时间/指令/类别/状态/字节/详情。
+/**
+ * @brief 指令审计表（默认折叠）：展示 CommandService 最近 20 条记录。
+ * @param now 本帧时间基准，用于算「N s 前」。
+ * @param scale DPI 缩放；表高固定 200*scale。
+ * @note 状态配色：Submitted 蓝、Acked 绿、Rejected/Failed/Timeout 红、其余灰；记录按更新时刻倒序。
+ */
 void DrawCommandAudit(const std::chrono::steady_clock::time_point now, const float scale) {
     if (!ImGui::CollapsingHeader("指令审计（最近 20 条）")) {
         return;
@@ -198,6 +226,7 @@ void DrawCommandAudit(const std::chrono::steady_clock::time_point now, const flo
         ImGui::TableNextColumn();
         ImGui::TextDisabled("暂无指令记录");
     }
+    // 只取最后 20 条，并从新到旧渲染（records 按追加顺序存储）。
     const std::size_t begin = records.size() > 20 ? records.size() - 20 : 0;
     for (std::size_t index = records.size(); index > begin; --index) {
         const RoboGo::io::CommandRecord &record = records[index - 1];
@@ -233,7 +262,11 @@ void DrawCommandAudit(const std::chrono::steady_clock::time_point now, const flo
     ImGui::EndTable();
 }
 
-// 消息元数据表：方向、频率、触发式、客户端用法、字段摘要。
+/**
+ * @brief 消息元数据表（默认折叠）：编译期登记的全部协议 topic 静态说明。
+ * @param scale DPI 缩放；表高固定 240*scale。
+ * @note 数据来自 protocol::AllMessageMetadata()，与运行统计无关，即使没收到消息也会列出。
+ */
 void DrawMetadataTable(const float scale) {
     if (!ImGui::CollapsingHeader("消息元数据（32 条）")) {
         return;
@@ -273,8 +306,16 @@ void DrawMetadataTable(const float scale) {
 
 }  // namespace
 
+/**
+ * @brief F3 协议调试浮窗入口，每帧由主窗口 UI 线程调用。
+ * @param state 只读全局状态，用于数据时效与赛前自检。
+ * @param mqtt_client 读取连接/重连/订阅快照，本函数不修改连接状态。
+ * @note 侧作用：F3 切换 g_protocol_panel_visible；点右上角关闭或窗口不可见时同样写回该标志。
+ * @note 窗口位置取主视口 (18%, 10%)、尺寸 860x560*scale，并带 NoSavedSettings，不写入 imgui.ini。
+ */
 void ShowProtocolPanel(const State &state, RoboGo::io::MqttClient &mqtt_client) {
     const ImGuiIO &io = ImGui::GetIO();
+    // 处于文本输入态时不响应 F3，避免在输入框里打字时误触切换。
     if (ImGui::IsKeyPressed(ImGuiKey_F3, false) && !io.WantTextInput) {
         g_protocol_panel_visible = !g_protocol_panel_visible;
     }
@@ -282,11 +323,13 @@ void ShowProtocolPanel(const State &state, RoboGo::io::MqttClient &mqtt_client) 
         return;
     }
 
+    // 本帧一次性取齐三份线程安全快照 + 统一时间基准，避免绘制过程中数值跳变。
     const mqtt::ProtocolRuntimeSnapshot snapshot = mqtt::SnapshotProtocolRuntime();
     const auto reconnect = mqtt_client.get_reconnect_status();
     const auto subscriptions = mqtt_client.get_subscription_status();
     const auto now = std::chrono::steady_clock::now();
 
+    // 订阅状态是线性列表，先按 topic 建索引，表内每行查 SUBACK 结果才是 O(1)。
     std::unordered_map<std::string, RoboGo::io::MqttClient::TopicSubscription> subscription_by_topic;
     subscription_by_topic.reserve(subscriptions.size());
     for (const auto &subscription : subscriptions) {
@@ -302,9 +345,11 @@ void ShowProtocolPanel(const State &state, RoboGo::io::MqttClient &mqtt_client) 
     bool window_open = true;
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoSavedSettings |
                                    ImGuiWindowFlags_NoFocusOnAppearing;
+    // 标题在 "###" 之前带 radar 线格式，方便现场确认两端用的是同一套雷达编码；### 之后为固定窗口 ID。
     const std::string title = "协议调试 radar=" +
                               std::string(protocol::ToString(protocol::GetRadarWireFormat())) +
                               "###protocol_debug_panel";
+    // Begin 返回 false 说明窗口被折叠或整体裁剪；此时仍要 End 平衡窗口栈，并同步关闭标志。
     if (!ImGui::Begin(title.c_str(), &window_open, flags)) {
         ImGui::End();
         if (!window_open) g_protocol_panel_visible = false;
@@ -344,6 +389,10 @@ void ShowProtocolPanel(const State &state, RoboGo::io::MqttClient &mqtt_client) 
     }
 }
 
+/**
+ * @brief 查询 F3 协议面板当前是否可见。
+ * @return true 表示浮窗正在显示；盲操覆盖层据此让位，避免两层 HUD 叠字。
+ */
 bool IsProtocolPanelVisible() {
     return g_protocol_panel_visible;
 }

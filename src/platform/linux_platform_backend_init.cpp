@@ -30,7 +30,9 @@ namespace RoboGo::platform {
      * @brief 初始化 Linux 后端（GLFW 窗口、Vulkan 实例/设备、交换链、ImGui 上下文）。
      * @note 思路：初始化 GLFW、按 DPI 缩放创建无 API 窗口，建立 Vulkan 实例/设备/表面/交换链，最后初始化 ImGui 的 GLFW/Vulkan 后端。
      */
-    bool PlatformBackend::Impl::Initialize() {
+    bool PlatformBackend::Impl::Initialize(const app::PerformanceSettings &performance) {
+        performance_settings_ = performance;
+        min_image_count_ = static_cast<uint32_t>(performance.swapchain_min_images);
         // 设置 GLFW 错误回调并初始化 GLFW 库。
         // glfwSetErrorCallback：设置 GLFW 全局错误回调函数，用于处理 GLFW 错误。如果触发错误回调，会终止程序执行。
         // 设置 GLFW 全局错误回调
@@ -197,8 +199,12 @@ namespace RoboGo::platform {
         VkResult err = vkDeviceWaitIdle(device_);
         // 检查等待结果
         CheckVkResult(err);
+        gpu_timestamps_.Destroy(device_, allocator_);
 
         if (textures_) {
+            SPDLOG_INFO("视频提交统计 independent_upload_submits={} merge_upload={}",
+                        textures_->independent_upload_submits(),
+                        performance_settings_.merge_upload_render);
             // 销毁动态纹理环、静态纹理与时间线信号量
             textures_->Shutdown();
             // 释放纹理管理器（必须在 ImGui/Vulkan 销毁前完成）
@@ -270,8 +276,9 @@ namespace RoboGo::platform {
                                                   min_image_count_,
                                                   // 额外创建标志 0
                                                   0);
-            // 重建后帧索引归零，避免索引越界
+            // Frames 与 FrameSemaphores 是不同数组；SemaphoreCount 可能在重建时缩小，两者都要归零。
             main_window_data_.FrameIndex = 0;
+            main_window_data_.SemaphoreIndex = 0;
             // 清除重建标志
             swap_chain_rebuild_ = false;
         }

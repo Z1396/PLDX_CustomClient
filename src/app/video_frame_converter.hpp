@@ -5,6 +5,7 @@
 #include <pch.hpp>
 
 #include "app/application_types.hpp"
+#include "app/video_frame_queue.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -28,7 +29,7 @@ enum class VideoConvertError {
 [[nodiscard]] const char *ToString(VideoConvertError error) noexcept;
 
 // 把解码后的 YUV 帧转换为 RGBA，并复用像素缓冲。
-class VideoFrameConverter {
+class VideoFrameConverter final : public VideoFrameRecycler {
 public:
     VideoFrameConverter();
     ~VideoFrameConverter();
@@ -40,6 +41,8 @@ public:
 
     // 把用完的缓冲归还池中。
     void ReleaseFrame(VideoFrame &&frame);
+    // VideoFrameQueue 的回收入口。
+    void Recycle(VideoFrame &&frame) override { ReleaseFrame(std::move(frame)); }
 
     // 当前已借出、尚未归还的缓冲数。
     [[nodiscard]] int PoolInUse() const;

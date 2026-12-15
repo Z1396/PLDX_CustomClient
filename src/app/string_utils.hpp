@@ -21,6 +21,7 @@ inline std::string TrimAscii(std::string_view text) {
     while (end > begin && is_space(text[end - 1])) {
         --end;
     }
+    // .substr() 会复制字符串，这里用 view 转换为 string。
     return std::string(text.substr(begin, end - begin));
 }
 

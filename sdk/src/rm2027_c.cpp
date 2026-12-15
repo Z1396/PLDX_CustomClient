@@ -2,9 +2,13 @@
 //
 // JSON 解析器只服务于 9 条上行消息的扁平字段，支持 int/double/bool/string；
 // bytes 字段用十六进制字符串表示。解析失败一律返回 RM2027_ERR_INVALID_JSON。
+//
+// 句柄独占一个 rm2027::Client；句柄可从多线程调用，但消息回调在 SDK 的 IO 线程执行。
 #include "rm2027_sdk/rm2027_c.h"
 
 #include "message_codec.hpp"
+// 内部 JSON 解析与上行字段编码（rm2027_c_json.cpp / rm2027_c_fields.cpp）
+#include "rm2027_c_json.hpp"
 #include "rm2027_sdk/client.hpp"
 #include <atomic>
 #include <cmath>
@@ -21,536 +25,27 @@
 
 namespace {
 
+// 线程局部错误文本：使 rm_client_last_error() 的返回值不受其它线程调用干扰。
 thread_local std::string g_thread_error;
+// 返回 const char* 时的临时缓冲：每次调用覆盖写，指针仅在下一次同类调用前有效。
 thread_local std::string g_scratch;
 
+// 记录失败原因；空文本表示"清空"。
 void SetThreadError(std::string text) { g_thread_error = std::move(text); }
 
-// ------------------------------ 最小 JSON 解析 ------------------------------
-
-struct JsonValue {
-    enum class Kind { Null, Bool, Number, String };
-    Kind kind = Kind::Null;
-    bool boolean = false;
-    double number = 0.0;
-    std::string text;
-};
-
-using JsonObject = std::map<std::string, JsonValue>;
-
-class JsonParser {
-public:
-    explicit JsonParser(std::string_view input) : input_(input) {}
-
-    bool ParseObject(JsonObject &out, std::string &error) {
-        SkipWhitespace();
-        if (!Consume('{')) {
-            error = "顶层必须是 JSON object";
-            return false;
-        }
-        SkipWhitespace();
-        if (Consume('}')) {
-            SkipWhitespace();
-            return Finish(error);
-        }
-        while (true) {
-            SkipWhitespace();
-            std::string key;
-            if (!ParseString(key, error)) {
-                return false;
-            }
-            SkipWhitespace();
-            if (!Consume(':')) {
-                error = "字段后缺少 ':'";
-                return false;
-            }
-            SkipWhitespace();
-            JsonValue value;
-            if (!ParseValue(value, error)) {
-                return false;
-            }
-            if (!out.emplace(std::move(key), std::move(value)).second) {
-                error = "JSON 中存在重复字段";
-                return false;
-            }
-            SkipWhitespace();
-            if (Consume(',')) {
-                continue;
-            }
-            if (Consume('}')) {
-                break;
-            }
-            error = "缺少 ',' 或 '}'";
-            return false;
-        }
-        SkipWhitespace();
-        return Finish(error);
-    }
-
-private:
-    bool Finish(std::string &error) {
-        if (position_ != input_.size()) {
-            error = "JSON 末尾存在多余内容";
-            return false;
-        }
-        return true;
-    }
-
-    void SkipWhitespace() {
-        while (position_ < input_.size()) {
-            const char ch = input_[position_];
-            if (ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r') {
-                break;
-            }
-            ++position_;
-        }
-    }
-
-    bool Consume(const char expected) {
-        if (position_ < input_.size() && input_[position_] == expected) {
-            ++position_;
-            return true;
-        }
-        return false;
-    }
-
-    bool ParseValue(JsonValue &value, std::string &error) {
-        if (position_ >= input_.size()) {
-            error = "缺少字段值";
-            return false;
-        }
-        const char ch = input_[position_];
-        if (ch == '"') {
-            value.kind = JsonValue::Kind::String;
-            return ParseString(value.text, error);
-        }
-        if (ch == 't' || ch == 'f') {
-            if (input_.substr(position_, 4) == "true") {
-                value.kind = JsonValue::Kind::Bool;
-                value.boolean = true;
-                position_ += 4;
-                return true;
-            }
-            if (input_.substr(position_, 5) == "false") {
-                value.kind = JsonValue::Kind::Bool;
-                value.boolean = false;
-                position_ += 5;
-                return true;
-            }
-            error = "非法布尔字面量";
-            return false;
-        }
-        if (ch == 'n') {
-            if (input_.substr(position_, 4) == "null") {
-                value.kind = JsonValue::Kind::Null;
-                position_ += 4;
-                return true;
-            }
-            error = "非法 null 字面量";
-            return false;
-        }
-        if (ch == '-' || (ch >= '0' && ch <= '9')) {
-            const std::string text(input_.substr(position_));
-            char *end = nullptr;
-            const double number = std::strtod(text.c_str(), &end);
-            if (end == text.c_str() || !std::isfinite(number)) {
-                error = "非法数字";
-                return false;
-            }
-            position_ += static_cast<std::size_t>(end - text.c_str());
-            value.kind = JsonValue::Kind::Number;
-            value.number = number;
-            return true;
-        }
-        error = std::string("不支持的 JSON 值起始字符 '") + ch + "'";
-        return false;
-    }
-
-    bool ParseString(std::string &out, std::string &error) {
-        if (!Consume('"')) {
-            error = "字段名必须是字符串";
-            return false;
-        }
-        out.clear();
-        while (position_ < input_.size()) {
-            const char ch = input_[position_++];
-            if (ch == '"') {
-                return true;
-            }
-            if (static_cast<unsigned char>(ch) < 0x20) {
-                error = "字符串包含未转义控制字符";
-                return false;
-            }
-            if (ch != '\\') {
-                out += ch;
-                continue;
-            }
-            if (position_ >= input_.size()) {
-                error = "转义序列被截断";
-                return false;
-            }
-            const char escaped = input_[position_++];
-            switch (escaped) {
-                case '"':
-                    out += '"';
-                    break;
-                case '\\':
-                    out += '\\';
-                    break;
-                case '/':
-                    out += '/';
-                    break;
-                case 'b':
-                    out += '\b';
-                    break;
-                case 'f':
-                    out += '\f';
-                    break;
-                case 'n':
-                    out += '\n';
-                    break;
-                case 'r':
-                    out += '\r';
-                    break;
-                case 't':
-                    out += '\t';
-                    break;
-                case 'u':
-                    if (!ParseUnicodeEscape(out, error)) {
-                        return false;
-                    }
-                    break;
-                default:
-                    error = "不支持的转义字符";
-                    return false;
-            }
-        }
-        error = "字符串未闭合";
-        return false;
-    }
-
-    bool ParseUnicodeEscape(std::string &out, std::string &error) {
-        if (position_ + 4 > input_.size()) {
-            error = "\\u 转义被截断";
-            return false;
-        }
-        unsigned codepoint = 0;
-        for (int i = 0; i < 4; ++i) {
-            const char ch = input_[position_++];
-            codepoint <<= 4;
-            if (ch >= '0' && ch <= '9') {
-                codepoint |= static_cast<unsigned>(ch - '0');
-            } else if (ch >= 'a' && ch <= 'f') {
-                codepoint |= static_cast<unsigned>(ch - 'a' + 10);
-            } else if (ch >= 'A' && ch <= 'F') {
-                codepoint |= static_cast<unsigned>(ch - 'A' + 10);
-            } else {
-                error = "\\u 转义包含非十六进制字符";
-                return false;
-            }
-        }
-        if (codepoint <= 0x7F) {
-            out += static_cast<char>(codepoint);
-        } else if (codepoint <= 0x7FF) {
-            out += static_cast<char>(0xC0 | (codepoint >> 6));
-            out += static_cast<char>(0x80 | (codepoint & 0x3F));
-        } else {
-            out += static_cast<char>(0xE0 | (codepoint >> 12));
-            out += static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F));
-            out += static_cast<char>(0x80 | (codepoint & 0x3F));
-        }
-        return true;
-    }
-
-    std::string_view input_;
-    std::size_t position_ = 0;
-};
-
-// ------------------------------ 字段读取与消息构造 ------------------------------
-
-bool RejectUnknown(const JsonObject &object, std::initializer_list<std::string_view> allowed,
-                   std::string &error) {
-    for (const auto &[key, value] : object) {
-        bool ok = false;
-        for (const auto candidate : allowed) {
-            if (key == candidate) {
-                ok = true;
-                break;
-            }
-        }
-        if (!ok) {
-            error = "未知字段: " + key;
-            return false;
-        }
-    }
-    return true;
-}
-
-bool ReadUInt(const JsonObject &object, const char *key, std::uint32_t &out, std::string &error) {
-    const auto it = object.find(key);
-    if (it == object.end() || it->second.kind == JsonValue::Kind::Null) {
-        return true;
-    }
-    if (it->second.kind != JsonValue::Kind::Number) {
-        error = std::string(key) + " 必须是整数";
-        return false;
-    }
-    const double value = it->second.number;
-    if (value < 0.0 || value > 4294967295.0 || std::floor(value) != value) {
-        error = std::string(key) + " 超出 uint32 范围";
-        return false;
-    }
-    out = static_cast<std::uint32_t>(value);
-    return true;
-}
-
-bool ReadInt(const JsonObject &object, const char *key, std::int32_t &out, std::string &error) {
-    const auto it = object.find(key);
-    if (it == object.end() || it->second.kind == JsonValue::Kind::Null) {
-        return true;
-    }
-    if (it->second.kind != JsonValue::Kind::Number) {
-        error = std::string(key) + " 必须是整数";
-        return false;
-    }
-    const double value = it->second.number;
-    if (value < -2147483648.0 || value > 2147483647.0 || std::floor(value) != value) {
-        error = std::string(key) + " 超出 int32 范围";
-        return false;
-    }
-    out = static_cast<std::int32_t>(value);
-    return true;
-}
-
-bool ReadBool(const JsonObject &object, const char *key, bool &out, std::string &error) {
-    const auto it = object.find(key);
-    if (it == object.end() || it->second.kind == JsonValue::Kind::Null) {
-        return true;
-    }
-    if (it->second.kind != JsonValue::Kind::Bool) {
-        error = std::string(key) + " 必须是 bool";
-        return false;
-    }
-    out = it->second.boolean;
-    return true;
-}
-
-bool ReadFloat(const JsonObject &object, const char *key, float &out, std::string &error) {
-    const auto it = object.find(key);
-    if (it == object.end() || it->second.kind == JsonValue::Kind::Null) {
-        return true;
-    }
-    if (it->second.kind != JsonValue::Kind::Number) {
-        error = std::string(key) + " 必须是数字";
-        return false;
-    }
-    if (!std::isfinite(it->second.number)) {
-        error = std::string(key) + " 必须是有限数字";
-        return false;
-    }
-    out = static_cast<float>(it->second.number);
-    return true;
-}
-
-bool ReadString(const JsonObject &object, const char *key, std::string &out, std::string &error) {
-    const auto it = object.find(key);
-    if (it == object.end() || it->second.kind == JsonValue::Kind::Null) {
-        return true;
-    }
-    if (it->second.kind != JsonValue::Kind::String) {
-        error = std::string(key) + " 必须是字符串";
-        return false;
-    }
-    out = it->second.text;
-    return true;
-}
-
-int HexDigit(const char ch) {
-    if (ch >= '0' && ch <= '9') {
-        return ch - '0';
-    }
-    if (ch >= 'a' && ch <= 'f') {
-        return ch - 'a' + 10;
-    }
-    if (ch >= 'A' && ch <= 'F') {
-        return ch - 'A' + 10;
-    }
-    return -1;
-}
-
-bool DecodeHex(const std::string &text, std::string &out, std::string &error) {
-    std::string_view view(text);
-    if (view.size() >= 2 && view[0] == '0' && (view[1] == 'x' || view[1] == 'X')) {
-        view.remove_prefix(2);
-    }
-    if (view.size() % 2 != 0) {
-        error = "十六进制字符串长度必须为偶数";
-        return false;
-    }
-    out.clear();
-    out.reserve(view.size() / 2);
-    for (std::size_t i = 0; i < view.size(); i += 2) {
-        const int high = HexDigit(view[i]);
-        const int low = HexDigit(view[i + 1]);
-        if (high < 0 || low < 0) {
-            error = "十六进制字符串包含非法字符";
-            return false;
-        }
-        out += static_cast<char>((high << 4) | low);
-    }
-    return true;
-}
-
-bool ReadBytes(const JsonObject &object, const char *key, std::string &out, std::string &error) {
-    const auto it = object.find(key);
-    if (it == object.end() || it->second.kind == JsonValue::Kind::Null) {
-        return true;
-    }
-    if (it->second.kind != JsonValue::Kind::String) {
-        error = std::string(key) + " 必须是十六进制字符串";
-        return false;
-    }
-    return DecodeHex(it->second.text, out, error);
-}
-
-bool BuildUpstream(const rm2027::MessageType type, const JsonObject &object,
-                   std::unique_ptr<rm2027::Message> &out, std::string &error) {
-    using rm2027::MessageType;
-    switch (type) {
-        case MessageType::KeyboardMouseControl: {
-            if (!RejectUnknown(object,
-                               {"mouse_x", "mouse_y", "mouse_z", "left_button_down",
-                                "right_button_down", "mid_button_down", "keyboard_value"},
-                               error)) {
-                return false;
-            }
-            auto message = std::make_unique<rm2027::KeyboardMouseControl>();
-            if (!ReadInt(object, "mouse_x", message->mouse_x, error) ||
-                !ReadInt(object, "mouse_y", message->mouse_y, error) ||
-                !ReadInt(object, "mouse_z", message->mouse_z, error) ||
-                !ReadBool(object, "left_button_down", message->left_button_down, error) ||
-                !ReadBool(object, "right_button_down", message->right_button_down, error) ||
-                !ReadBool(object, "mid_button_down", message->mid_button_down, error) ||
-                !ReadUInt(object, "keyboard_value", message->keyboard_value, error)) {
-                return false;
-            }
-            out = std::move(message);
-            return true;
-        }
-        case MessageType::CustomControl: {
-            if (!RejectUnknown(object, {"data"}, error)) {
-                return false;
-            }
-            auto message = std::make_unique<rm2027::CustomControl>();
-            if (!ReadBytes(object, "data", message->data, error)) {
-                return false;
-            }
-            out = std::move(message);
-            return true;
-        }
-        case MessageType::MapClickCmd: {
-            if (!RejectUnknown(object,
-                               {"is_send_all", "robot_id", "mode", "enemy_id", "ascii", "type",
-                                "map_x", "map_y"},
-                               error)) {
-                return false;
-            }
-            auto message = std::make_unique<rm2027::MapClickCmd>();
-            if (!ReadUInt(object, "is_send_all", message->is_send_all, error) ||
-                !ReadBytes(object, "robot_id", message->robot_id, error) ||
-                !ReadUInt(object, "mode", message->mode, error) ||
-                !ReadUInt(object, "enemy_id", message->enemy_id, error) ||
-                !ReadUInt(object, "ascii", message->ascii, error) ||
-                !ReadUInt(object, "type", message->type, error) ||
-                !ReadFloat(object, "map_x", message->map_x, error) ||
-                !ReadFloat(object, "map_y", message->map_y, error)) {
-                return false;
-            }
-            out = std::move(message);
-            return true;
-        }
-        case MessageType::AssemblyCommand: {
-            if (!RejectUnknown(object, {"operation", "difficulty"}, error)) {
-                return false;
-            }
-            auto message = std::make_unique<rm2027::AssemblyCommand>();
-            if (!ReadUInt(object, "operation", message->operation, error) ||
-                !ReadUInt(object, "difficulty", message->difficulty, error)) {
-                return false;
-            }
-            out = std::move(message);
-            return true;
-        }
-        case MessageType::RobotPerformanceSelectionCommand: {
-            if (!RejectUnknown(object, {"shooter", "chassis", "sentry_control"}, error)) {
-                return false;
-            }
-            auto message = std::make_unique<rm2027::RobotPerformanceSelectionCommand>();
-            if (!ReadUInt(object, "shooter", message->shooter, error) ||
-                !ReadUInt(object, "chassis", message->chassis, error) ||
-                !ReadUInt(object, "sentry_control", message->sentry_control, error)) {
-                return false;
-            }
-            out = std::move(message);
-            return true;
-        }
-        case MessageType::CommonCommand: {
-            if (!RejectUnknown(object, {"cmd_type", "param"}, error)) {
-                return false;
-            }
-            auto message = std::make_unique<rm2027::CommonCommand>();
-            if (!ReadUInt(object, "cmd_type", message->cmd_type, error) ||
-                !ReadUInt(object, "param", message->param, error)) {
-                return false;
-            }
-            out = std::move(message);
-            return true;
-        }
-        case MessageType::RuneActivateCommand: {
-            if (!RejectUnknown(object, {"activate"}, error)) {
-                return false;
-            }
-            auto message = std::make_unique<rm2027::RuneActivateCommand>();
-            if (!ReadUInt(object, "activate", message->activate, error)) {
-                return false;
-            }
-            out = std::move(message);
-            return true;
-        }
-        case MessageType::DartCommand: {
-            if (!RejectUnknown(object, {"target_id", "open", "launch_confirm"}, error)) {
-                return false;
-            }
-            auto message = std::make_unique<rm2027::DartCommand>();
-            if (!ReadUInt(object, "target_id", message->target_id, error) ||
-                !ReadBool(object, "open", message->open, error) ||
-                !ReadBool(object, "launch_confirm", message->launch_confirm, error)) {
-                return false;
-            }
-            out = std::move(message);
-            return true;
-        }
-        case MessageType::SentryCtrlCommand: {
-            if (!RejectUnknown(object, {"command_id"}, error)) {
-                return false;
-            }
-            auto message = std::make_unique<rm2027::SentryCtrlCommand>();
-            if (!ReadUInt(object, "command_id", message->command_id, error)) {
-                return false;
-            }
-            out = std::move(message);
-            return true;
-        }
-        default:
-            error = "不支持的 topic";
-            return false;
-    }
-}
+// 内部 JSON 解析与上行字段编码：ParseJsonObject 在 rm2027_c_json.cpp，
+// BuildUpstream 在 rm2027_c_fields.cpp，两者均只在 C ABI 层使用。
+using rm2027_c_detail::BuildUpstream;
+using rm2027_c_detail::JsonObject;
+using rm2027_c_detail::ParseJsonObject;
 
 }  // namespace
 
-// 不透明句柄定义：cls 放在最后声明，确保析构时先停止网络线程。
+// 不透明句柄定义：client 字段放在最后声明，析构时最先销毁，确保网络线程先停下。
+// 线程安全：cb/user/last_* 由 mutex 保护，count 为原子量；OnMessage 在锁外调用用户回调，
+// 因此回调内可以安全地再次调用本文件的任意导出函数（不会再取同一把锁）。
 struct rm2027_client {
+    // 补齐默认值：port 为空用 3333，client_id 为空用 rm2027_sdk，keep_alive 固定 5s。
     rm2027_client(const char *host, const char *port, const char *client_id, const bool qos1)
         : client(rm2027::Client::Options{host, port == nullptr ? "3333" : port,
                                          client_id == nullptr ? "rm2027_sdk" : client_id, qos1,
@@ -560,13 +55,22 @@ struct rm2027_client {
         });
     }
 
+    // 覆盖式记录句柄级错误（供其它线程通过 rm_client_last_error 读取）。
     void SetLastError(std::string text) {
         std::lock_guard<std::mutex> lock(mutex);
         last_error_text = std::move(text);
     }
 
+    /**
+     * @brief on_any 的转发目标：把下行负载解码成字段 JSON 并回调给 C 调用方。
+     * @param topic 原始 topic 视图，仅在本次调用内有效（下面会拷贝成 std::string）。
+     * @param payload 原始 protobuf 负载，仅在本次调用内有效。
+     * @note 在 SDK 的 IO 线程执行；未登记解码的 topic 直接以 "{}" 回调，而不是丢弃。
+     * @note 回调指针在锁内取出、锁外调用，避免用户回调里调用 set_message_cb 造成死锁。
+     */
     void OnMessage(const std::string_view topic, const std::string_view payload) {
         const std::string topic_text(topic);
+        // 先置为 "{}"：解码失败或类型未内置时，回调仍能拿到合法 JSON。
         std::string fields_json = "{}";
         rm2027::MessageType type = rm2027::MessageType::GameStatus;
         if (rm2027::internal::TypeFromTopic(topic, type)) {
@@ -593,22 +97,35 @@ struct rm2027_client {
         }
     }
 
+    // 用户回调与"最近一条消息"快照，均由 mutex 保护；cb 为空表示未注册。
     rm2027_message_cb cb = nullptr;
     void *user = nullptr;
     mutable std::mutex mutex;
     std::string last_topic;
     std::string last_fields_json = "{}";
     std::string last_error_text;
+    // 累计收到的消息条数（含未识别 topic），无锁读取。
     std::atomic<unsigned long long> count{0};
 
+    // 声明在最后：析构时最先销毁，从而先停掉 IO 线程，再释放上面的回调与字符串。
     rm2027::Client client;
 };
 
 extern "C" {
 
+/**
+ * @brief 创建客户端句柄（不做连接）。
+ * @param host broker 地址，必填；空指针或空串返回 NULL。
+ * @param port 端口字符串，NULL 时用 3333。
+ * @param client_id MQTT client id，NULL 时用 rm2027_sdk。
+ * @param subscribe_qos1 非 0 表示下行订阅使用 QoS1，否则 QoS0。
+ * @return 新句柄；失败返回 NULL，原因通过 rm_client_last_error(NULL) 获取。
+ * @note 内存不足与其它异常分别给出可区分的错误文本，但不暴露 C++ 类型。
+ */
 RM2027_API rm2027_client *rm_client_new(const char *host, const char *port,
                                         const char *client_id, const int subscribe_qos1) {
     try {
+        // 每次进入导出函数先清空线程错误，避免上一次调用的残留文案误导调用方。
         g_thread_error.clear();
         if (host == nullptr || host[0] == '\0') {
             SetThreadError("host 不能为空");
@@ -624,6 +141,7 @@ RM2027_API rm2027_client *rm_client_new(const char *host, const char *port,
     }
 }
 
+// 销毁句柄；内部析构会先停止 SDK 网络线程，因此无需事先调用 rm_client_stop。传 NULL 安全。
 RM2027_API void rm_client_destroy(rm2027_client *client) {
     try {
         delete client;
@@ -632,6 +150,10 @@ RM2027_API void rm_client_destroy(rm2027_client *client) {
     }
 }
 
+/**
+ * @brief 启动后台 IO 线程；非阻塞，重复调用无副作用。
+ * @return RM2027_OK；client 为空返回 RM2027_ERR_INVALID_ARG，异常返回 RM2027_ERR_INTERNAL。
+ */
 RM2027_API int rm_client_start(rm2027_client *client) {
     try {
         g_thread_error.clear();
@@ -650,6 +172,7 @@ RM2027_API int rm_client_start(rm2027_client *client) {
     }
 }
 
+// 停止并回收 IO 线程；可重复调用，NULL 返回 RM2027_ERR_INVALID_ARG。
 RM2027_API int rm_client_stop(rm2027_client *client) {
     try {
         g_thread_error.clear();
@@ -668,6 +191,16 @@ RM2027_API int rm_client_stop(rm2027_client *client) {
     }
 }
 
+/**
+ * @brief 按 topic 解析 JSON 并发送一条上行消息。
+ * @param client 句柄，不能为空。
+ * @param topic proto 消息名，必须是 9 条上行消息之一。
+ * @param json 扁平 JSON object 文本，键名即 proto 字段名。
+ * @return RM2027_OK 表示已交给 SDK 发布；其余错误码见 rm2027_c.h。
+ * @note 错误按阶段区分：空指针 INVALID_ARG、topic 未登记 UNKNOWN_TOPIC、
+ *       非上行 UNSUPPORTED、JSON 语法或字段错误 INVALID_JSON、发送失败 NOT_CONNECTED、异常 INTERNAL。
+ * @note JSON 语法错误与字段类型/未知字段错误共用 INVALID_JSON，错误文本前缀区分阶段。
+ */
 RM2027_API int rm_client_send_json(rm2027_client *client, const char *topic, const char *json) {
     try {
         g_thread_error.clear();
@@ -686,10 +219,11 @@ RM2027_API int rm_client_send_json(rm2027_client *client, const char *topic, con
             return RM2027_ERR_UNSUPPORTED;
         }
 
+        // 解析与字段校验的失败都同时写入线程局部与句柄级错误：
+        // 前者供当前线程立即取用，后者保证其它线程或稍后查询也能看到原因。
         JsonObject object;
         std::string error;
-        JsonParser parser(json);
-        if (!parser.ParseObject(object, error)) {
+        if (!ParseJsonObject(json, object, error)) {
             SetThreadError("非法 JSON: " + error);
             client->SetLastError(g_thread_error);
             return RM2027_ERR_INVALID_JSON;
@@ -702,6 +236,7 @@ RM2027_API int rm_client_send_json(rm2027_client *client, const char *topic, con
             return RM2027_ERR_INVALID_JSON;
         }
 
+        // 到这里编码已完成，send() 的失败基本都是未连接或会话刚断，故统一映射成 NOT_CONNECTED。
         if (!client->client.send(std::move(message))) {
             std::string reason = client->client.last_error();
             if (reason.empty()) {
@@ -711,6 +246,7 @@ RM2027_API int rm_client_send_json(rm2027_client *client, const char *topic, con
             client->SetLastError(reason);
             return RM2027_ERR_NOT_CONNECTED;
         }
+        // 成功时清空句柄级错误，避免上一次失败的文案残留成误导信息。
         client->SetLastError(std::string{});
         return RM2027_OK;
     } catch (const std::exception &error) {
@@ -722,6 +258,7 @@ RM2027_API int rm_client_send_json(rm2027_client *client, const char *topic, con
     }
 }
 
+// 设置/取消消息回调：cb 为空表示取消；user 原样透传给回调，句柄不接管其所有权。
 RM2027_API void rm_client_set_message_cb(rm2027_client *client, rm2027_message_cb cb, void *user) {
     try {
         g_thread_error.clear();
@@ -737,6 +274,13 @@ RM2027_API void rm_client_set_message_cb(rm2027_client *client, rm2027_message_c
     }
 }
 
+/**
+ * @brief 取最近一次错误文本。
+ * @param client 句柄，可为 NULL（此时只能返回本线程记录的错误）。
+ * @return 指向线程局部缓冲的字符串，调用方不得释放；该缓冲会被本线程后续的
+ *         last_error/message_name/message_fields_json 调用覆盖。
+ * @note 取值优先级：本线程刚发生的错误 > 句柄级错误（后台线程写入）> SDK 记录的连接/解析错误。
+ */
 RM2027_API const char *rm_client_last_error(rm2027_client *client) {
     try {
         if (!g_thread_error.empty()) {
@@ -757,6 +301,7 @@ RM2027_API const char *rm_client_last_error(rm2027_client *client) {
     }
 }
 
+// 累计收到的消息条数；client 为空返回 0，且不修改错误文本。
 RM2027_API unsigned long long rm_client_message_count(rm2027_client *client) {
     try {
         return client == nullptr ? 0ULL : client->count.load(std::memory_order_relaxed);
@@ -765,6 +310,7 @@ RM2027_API unsigned long long rm_client_message_count(rm2027_client *client) {
     }
 }
 
+// 最近一条消息的 topic；返回的是线程局部副本，下一次调用 last_error/message_name/fields_json 后失效。
 RM2027_API const char *rm_client_message_name(rm2027_client *client) {
     try {
         if (client == nullptr) {
@@ -778,6 +324,7 @@ RM2027_API const char *rm_client_message_name(rm2027_client *client) {
     }
 }
 
+// 最近一条消息的字段 JSON；未内置解码的 topic 为 "{}"。返回缓冲的生命周期同上。
 RM2027_API const char *rm_client_message_fields_json(rm2027_client *client) {
     try {
         if (client == nullptr) {

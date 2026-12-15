@@ -26,8 +26,8 @@ public:
     // 后端名称标识，用于日志/调试。
     [[nodiscard]] const char *application_name() const;
 
-    // 创建窗口、Vulkan 设备与 ImGui 上下文。
-    [[nodiscard]] bool Initialize();
+    // 初始化窗口、Vulkan 设备与 ImGui 上下文；性能设置在首次初始化前传入。
+    [[nodiscard]] bool Initialize(const app::PerformanceSettings &performance = {});
 
     // 释放所有图形资源，可重复调用。
     void Shutdown();
@@ -44,8 +44,17 @@ public:
     // 切换游戏输入捕获（锁定鼠标到窗口并隐藏光标）。
     void SetGameInputCapture(bool enabled);
 
+    // 视频纹理上传结果：成功、槽忙跳过（保留当前纹理）、失败。
+    enum class VideoUploadResult {
+        Uploaded,
+        Skipped,
+        Failed,
+    };
+
     // 把解码后的视频帧上传到指定纹理槽。
-    [[nodiscard]] bool UploadTexture(app::TextureSlot slot, const app::VideoFrame &frame);
+    [[nodiscard]] VideoUploadResult UploadTexture(app::TextureSlot slot,
+                                                  const app::VideoFrame &frame,
+                                                  double wait_timeout_ms = 1.0);
 
     // 把已解码的静态图上传到指定纹理槽（小地图/地形层）。
     [[nodiscard]] bool UploadTexture(app::TextureSlot slot, const RoboGo::resource::DecodedImage &image);

@@ -2,9 +2,9 @@
 //
 // 用 ImGui 自绘「一条顶栏 + 左/中/右三栏」的全屏指挥视图。拆分后的模块分工：
 // · commander_panel_layout.*   —— 三栏布局计算、共享绘制原语、建筑数据投影；
-// · commander_panel_left.cpp   —— 我方阵容 / 建筑 / 资源与机制 / 现场画面；
-// · commander_panel_center.cpp —— KPI / 事件流 / 关键机制（含能量机关激活）；
-// · commander_panel_right.cpp  —— 敌方阵容 / 建筑 / 指挥指令 / 链路状态；
+// · commander_panel_left.cpp   —— 我方阵容 / 建筑（含资源摘要） / 现场画面；
+// · commander_panel_center.cpp —— KPI / 事件流（最近 5 条） / 关键机制（4 项，含能量机关激活）；
+// · commander_panel_right.cpp  —— 敌方阵容 / 建筑 / 指挥指令页签；
 // · commander_panel_map.cpp    —— 战术地图；
 // · commander_panel_tabs.cpp   —— 哨兵 / 飞镖 / 空中页签；
 // · commander_panel_controls.* —— 按钮、徽标、模式主题。
@@ -88,12 +88,14 @@ Colors MakeColors() {
 /**
  * @brief 画贯穿全宽的顶栏（身份 / 比分与阶段 / 经济 / 链路 / 返回）。
  * @param mqtt_client 用于读连接状态与退出登录；所有其它数据只读 State。
+ * @param video_ready 图传是否就绪，用于顶栏的「图传」状态点。
  * @note 左侧身份按「是否指挥手 → 本车 ID → 未知」三档取文案；中间比分与倒计时取 GameStatus；
- *       右侧按 MqttClient::get_connection_state() 原子读链路状态并显示圆点；
+ *       右侧把链路状态压缩成 MQTT / 图传 / 雷达三个状态点，原右栏的链路卡已并入这里；
  *       「返回」按钮对指挥手会额外清 client_id 退出登录，普通身份只退出指挥台视图。
  */
 void DrawTopBar(const State &state, RoboGo::io::MqttClient &mqtt_client,
-                const Layout &layout, ImDrawList *dl, const Colors &c, float s) {
+                const bool video_ready, const Layout &layout, ImDrawList *dl,
+                const Colors &c, float s) {
     const ImVec2 p = At(layout, layout.pad, layout.top_y);
     const ImVec2 q(p.x + layout.size.x - 2.0f * layout.pad, p.y + layout.top_h);
     Card(dl, p, q, c, 13.0f * s, c.surface);
@@ -147,21 +149,49 @@ void DrawTopBar(const State &state, RoboGo::io::MqttClient &mqtt_client,
     AddText(dl, ImVec2(right_sep + 14.0f * s, p.y + 12.0f * s), c.text, blue_text.c_str(), 19);
     dl->AddCircleFilled(ImVec2(right_sep + 44.0f * s, p.y + 24.0f * s), 3.0f * s, c.blue);
 
-    // 右：经济 / 链路 / 返回
+    // 右：链路三态（MQTT / 图传 / 雷达）+ 经济 + 返回。
+    // 链路卡已并入顶栏：三个圆点 + 短标签，右栏不再单独占一张卡片。
     const uint32_t gold = state.global_logistics_status.has_value()
                                   ? state.global_logistics_status->remaining_economy() : 0;
     char gold_text[24];
     std::snprintf(gold_text, sizeof(gold_text), "%u", gold);
     const float return_w = 56.0f * s;
     const float return_x = q.x - 14.0f * s - return_w;
+
     const bool connected = mqtt_client.get_connection_state() == RoboGo::io::MqttClient::ConnectionState::Connected;
-    const char *link_text = connected ? "裁判系统已连接" : "裁判系统离线";
-    const float link_w = TextSize(link_text, 11).x + 14.0f * s;
-    const float link_x = return_x - 16.0f * s - link_w;
-    dl->AddCircleFilled(ImVec2(link_x + 3.0f * s, p.y + 24.0f * s), 2.5f * s, connected ? c.green : c.red);
-    AddText(dl, ImVec2(link_x + 11.0f * s, p.y + 18.0f * s), c.text2, link_text, 11);
+    const bool radar_synced = state.radar_info_to_client.has_value();
+    // muted=true 的项在未就绪时用中性灰（雷达只是"还没收到"，不是故障）。
+    struct LinkIndicator {
+        const char *label;
+        bool ok;
+        bool muted;
+    };
+    const LinkIndicator indicators[3] = {
+            {"MQTT", connected, false},
+            {"图传", video_ready, false},
+            {"雷达", radar_synced, true},
+    };
+    const float indicator_gap = 10.0f * s;
+    // 先算总宽，再整体右对齐到「返回」按钮左侧。
+    float indicators_w = 0.0f;
+    for (const auto &indicator : indicators) {
+        indicators_w += 6.0f * s + TextSize(indicator.label, 10.5f).x + indicator_gap;
+    }
+    indicators_w -= indicator_gap;
+    const float indicators_start_x = return_x - 16.0f * s - indicators_w;
+    float indicator_x = indicators_start_x;
+    const float indicator_dot_y = p.y + 24.0f * s;
+    for (const auto &indicator : indicators) {
+        const ImU32 dot_color = indicator.ok ? c.green : (indicator.muted ? c.dim : c.red);
+        dl->AddCircleFilled(ImVec2(indicator_x + 3.0f * s, indicator_dot_y), 2.5f * s, dot_color);
+        AddText(dl, ImVec2(indicator_x + 11.0f * s, indicator_dot_y - 6.0f * s), c.text2,
+                indicator.label, 10.5f);
+        indicator_x += 6.0f * s + TextSize(indicator.label, 10.5f).x + indicator_gap;
+    }
+
+    // 经济在状态指示左侧，用一条竖线与链路状态分开。
     const float econ_w = TextSize(gold_text, 14).x + TextSize("剩余经济", 10.5f).x + 10.0f * s;
-    const float econ_x = link_x - 20.0f * s - econ_w;
+    const float econ_x = indicators_start_x - 20.0f * s - econ_w;
     AddText(dl, ImVec2(econ_x, p.y + 15.0f * s), c.gold, gold_text, 14);
     AddText(dl, ImVec2(econ_x + TextSize(gold_text, 14).x + 5.0f * s, p.y + 20.0f * s),
             c.dim, "剩余经济", 10.5f);
@@ -232,10 +262,10 @@ void ShowCommanderPanel(const State &state,
         dl->AddLine(ImVec2(layout.origin.x, y), ImVec2(layout.origin.x + layout.size.x, y), kScanLine, 1.0f);
     }
 
-    DrawTopBar(state, mqtt_client, layout, dl, colors, s);
+    DrawTopBar(state, mqtt_client, video_ready, layout, dl, colors, s);
     DrawLeftColumn(state, video_texture_ref, video_size, video_ready, video_inverted, layout, dl,
                    colors, ours, theirs, s);
-    DrawRightColumn(state, mqtt_client, video_ready, layout, dl, colors, ours, theirs, s);
+    DrawRightColumn(state, layout, dl, colors, ours, theirs, s);
 
     // 中栏：地图（项目原设计）/ KPI / 事件流与关键机制。
     const ImVec2 mid = At(layout, layout.mid_x, layout.col_y);
@@ -279,11 +309,8 @@ void ShowCommanderPanel(const State &state,
 
     const float lower_y = kpi_y + kpi_h + gap;
     const float lower_h = std::max(mid.y + layout.col_h - lower_y, min_lower_h);
-    // 空间紧凑时加宽机制卡，让 DrawMechanisms 的 4×2 两列布局每列仍有 ≥130px。
-    const bool compact = lower_h < 220.0f * s;
-    const float mech_w = compact
-            ? std::clamp(layout.mid_w * 0.33f, 320.0f * s, 400.0f * s)
-            : std::clamp(layout.mid_w * 0.395f, 240.0f * s, 260.0f * s);
+    // 机制卡固定 4 项单列，宽度取中栏的 30%（夹在 240~300）即可，不再需要紧凑模式的 4×2 分支。
+    const float mech_w = std::clamp(layout.mid_w * 0.30f, 240.0f * s, 300.0f * s);
     const float ev_w = std::max(layout.mid_w - mech_w - gap, 160.0f * s);
     DrawEvents(state, dl, ImVec2(mid.x + 4.0f * s, lower_y + 4.0f * s), ev_w - 8.0f * s,
                lower_h - 8.0f * s, colors, s);

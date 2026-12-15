@@ -246,6 +246,7 @@ add_executable(RoboGo
     src/app/config.cpp
     src/app/custom_control_publisher.cpp
     src/app/launch_options.cpp
+    src/app/metrics_writer.cpp
     src/app/robot_registry.cpp
     src/app/perf_stats.cpp
     src/app/serial_bridge.cpp
@@ -297,6 +298,7 @@ add_executable(RoboGo
     src/logging/network_capture.cpp
     src/io/mqtt_client.cpp
     src/io/mqtt_client_session.cpp
+    src/io/mqtt_message_queue.cpp
     src/io/command_actions.cpp
     src/io/command_service.cpp
     src/io/serial_controller.cpp
@@ -312,7 +314,9 @@ add_executable(RoboGo
     src/platform/linux_platform_backend_vulkan.cpp
     src/platform/linux_platform_backend_vulkan_setup.cpp
     src/platform/linux_platform_backend_frame.cpp
+    src/platform/gpu_timestamp_pool.cpp
     src/platform/vulkan_texture.cpp
+    src/platform/vulkan_texture_upload.cpp
     src/platform/vulkan_texture_static.cpp
     src/platform/vulkan_texture_video.cpp
     src/resource/resources.cpp
@@ -381,6 +385,10 @@ enable_testing()
 
 add_executable(RoboGoTests
     tests/test_main.cpp
+    tests/test_ui_text.cpp
+    tests/test_identity.cpp
+    tests/test_referee.cpp
+    tests/test_publish_gate.cpp
     src/app/robot_registry.cpp
     src/custom_control_payload.cpp
     src/protocol/outgoing_validator.cpp
@@ -390,7 +398,7 @@ add_executable(RoboGoTests
     src/mqtt/event_dedup.cpp
     gen/messages.pb.cc
 )
-target_include_directories(RoboGoTests PRIVATE include gen src)
+target_include_directories(RoboGoTests PRIVATE include gen src tests)
 target_precompile_headers(RoboGoTests PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/include/pch.hpp>")
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     target_compile_options(RoboGoTests PRIVATE -Wno-everything -Wall -Wextra)
@@ -426,6 +434,73 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 target_link_libraries(VideoStatsTests PRIVATE spdlog::spdlog imgui readerwriterqueue ffmpeg)
 add_test(NAME video_stats COMMAND VideoStatsTests)
+
+# 性能配置：TOML 往返保留、范围校验和命令行覆盖；使用临时工作目录，不读写仓库 config.toml。
+add_executable(ConfigTests
+    tests/config_test.cpp
+    src/app/config.cpp
+    src/app/string_utils.hpp
+)
+target_include_directories(ConfigTests PRIVATE include src ${GENERATED_RESOURCE_DIR})
+target_precompile_headers(ConfigTests PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/include/pch.hpp>")
+target_compile_definitions(ConfigTests PRIVATE SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_INFO)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    target_compile_options(ConfigTests PRIVATE -Wno-everything -Wall -Wextra)
+endif()
+target_link_libraries(ConfigTests PRIVATE spdlog::spdlog)
+add_test(NAME config_tests COMMAND ConfigTests)
+
+# 异步指标落盘：JSON 转义、后台 flush 和大小轮转。
+add_executable(MetricsWriterTests
+    tests/metrics_writer_test.cpp
+    src/app/metrics_writer.cpp
+    src/app/perf_stats.cpp
+    src/video/video_types.cpp
+    src/video/video_stats.cpp
+)
+target_include_directories(MetricsWriterTests PRIVATE
+    include src gen ${GENERATED_RESOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty_downloads/imgui
+    ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty/ffmpeg/include
+)
+target_precompile_headers(MetricsWriterTests PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/include/pch.hpp>")
+target_compile_definitions(MetricsWriterTests PRIVATE SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_INFO)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    target_compile_options(MetricsWriterTests PRIVATE -Wno-everything -Wall -Wextra)
+endif()
+target_link_libraries(MetricsWriterTests PRIVATE spdlog::spdlog imgui readerwriterqueue ffmpeg)
+add_test(NAME metrics_writer_tests COMMAND MetricsWriterTests)
+
+# 视频热路径纯策略：转换前水位、上传超时/设备错误分类。
+add_executable(VideoFlowPolicyTests tests/video_flow_policy_test.cpp)
+target_include_directories(VideoFlowPolicyTests PRIVATE include src)
+target_compile_features(VideoFlowPolicyTests PRIVATE cxx_std_23)
+add_test(NAME video_flow_policy COMMAND VideoFlowPolicyTests)
+
+# 视频帧队列：验证满队列回收、清空与多线程生产/消费不会重复归还。
+add_executable(VideoFrameQueueTests tests/video_frame_queue_test.cpp)
+target_include_directories(VideoFrameQueueTests PRIVATE include src ${GENERATED_RESOURCE_DIR})
+target_precompile_headers(VideoFrameQueueTests PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/include/pch.hpp>")
+target_compile_features(VideoFrameQueueTests PRIVATE cxx_std_23)
+target_link_libraries(VideoFrameQueueTests PRIVATE spdlog::spdlog readerwriterqueue Threads::Threads)
+add_test(NAME video_frame_queue COMMAND VideoFrameQueueTests)
+
+# MQTT 有界合并队列：FIFO、最新状态覆盖、背压和停止唤醒。
+add_executable(MqttMessageQueueTests
+    tests/mqtt_message_queue_test.cpp
+    src/io/mqtt_message_queue.cpp
+)
+target_include_directories(MqttMessageQueueTests PRIVATE include src)
+target_compile_features(MqttMessageQueueTests PRIVATE cxx_std_23)
+find_package(Threads REQUIRED)
+target_link_libraries(MqttMessageQueueTests PRIVATE Threads::Threads)
+add_test(NAME mqtt_message_queue COMMAND MqttMessageQueueTests)
+
+# 呈现模式与 GPU timestamp 的纯函数契约，不创建 Vulkan 设备。
+add_executable(PresentTimestampTests tests/present_timestamp_test.cpp)
+target_include_directories(PresentTimestampTests PRIVATE include src)
+target_compile_features(PresentTimestampTests PRIVATE cxx_std_23)
+add_test(NAME present_timestamp COMMAND PresentTimestampTests)
 
 add_executable(VideoReceiverTests
     tests/video_receiver_test.cpp

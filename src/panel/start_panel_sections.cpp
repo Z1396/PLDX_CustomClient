@@ -70,9 +70,6 @@ constexpr std::array<const char *, 5> kDartTargetNames = {
         "基地末端移动目标",
 };
 
-// 补给区 Buff 的 buff_type 编号（弹药兑换需处于该 Buff 内）。
-constexpr uint32_t kAmmoExchangeBuffType = 6;
-
 /**
  * @brief 通用的 protobuf 控制消息发布器。
  * @note 思路：序列化消息后通过 MQTT 发布；序列化失败记错误日志。

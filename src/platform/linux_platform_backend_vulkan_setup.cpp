@@ -195,12 +195,19 @@ namespace RoboGo::platform {
         // 取出该队列族第 0 个队列的句柄
         vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
 
-        // 创建 ImGui 所需的描述符池（采样图像 + 采样器），允许按需释放描述符集。
+        // 8 是 ImGui 字体/图集的最低预留；UDP 环最多 6 槽，另有小地图与地形两张静态纹理。
+        // maxSets 必须覆盖“一个描述符集合对应一张纹理”的实际分配，不能只按 4 槽估算。
+        constexpr uint32_t kMaxVideoRingSlots = 6;
+        constexpr uint32_t kStaticTextureCount = 2;
+        const uint32_t sampled_image_pool_size =
+                IMGUI_IMPL_VULKAN_MINIMUM_SAMPLED_IMAGE_POOL_SIZE +
+                kMaxVideoRingSlots + kStaticTextureCount;
+        const uint32_t sampler_pool_size =
+                IMGUI_IMPL_VULKAN_MINIMUM_SAMPLER_POOL_SIZE +
+                kMaxVideoRingSlots + kStaticTextureCount;
         VkDescriptorPoolSize pool_sizes[] = {
-                // 池中预留的“采样图像”描述符数量
-                {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, IMGUI_IMPL_VULKAN_MINIMUM_SAMPLED_IMAGE_POOL_SIZE},
-                // 池中预留的“采样器”描述符数量
-                {VK_DESCRIPTOR_TYPE_SAMPLER, IMGUI_IMPL_VULKAN_MINIMUM_SAMPLER_POOL_SIZE},
+                {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, sampled_image_pool_size},
+                {VK_DESCRIPTOR_TYPE_SAMPLER, sampler_pool_size},
         };
         // 描述符池创建信息（清零）
         VkDescriptorPoolCreateInfo pool_info = {};
@@ -267,7 +274,13 @@ namespace RoboGo::platform {
         textures_ = std::make_unique<RoboGo::platform::detail::VulkanTextureManager>(
                 physical_device_, device_, queue_, texture_upload_command_pool_,
                 video_texture_sampler_, allocator_);
-        textures_->Initialize(timeline_supported);
+        textures_->Initialize(timeline_supported,
+                              static_cast<std::size_t>(performance_settings_.video_ring_size),
+                              performance_settings_.merge_upload_render);
+        if (performance_settings_.gpu_timestamps &&
+            !gpu_timestamps_.Initialize(device_, physical_device_, allocator_, true)) {
+            SPDLOG_WARN("GPU timestamp 不可用，继续使用 CPU 性能指标");
+        }
     }
 
 }  // namespace RoboGo::platform

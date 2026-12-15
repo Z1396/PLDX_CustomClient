@@ -8,7 +8,7 @@
 - [ ] `python3 tests/run_all.py --with-app --xvfb` 输出 `失败 0`
 - [ ] `python3 tools/check_protocol.py` 返回 0
 - [ ] 目标机器 `python3 build.py --release --no-run` 成功
-- [ ] 备份当前可用的 `build/linux-release/RoboGo` 与 `~/.config/robogo/config.ini`
+- [ ] 备份当前可用的 `build/linux-release/RoboGo` 与同目录的 `config.toml`
 - [ ] 确认网卡计划：静态 `192.168.12.2/24`，直连裁判系统 `192.168.12.1`
 - [ ] 用 `--replay <network_capture.bin>` 回放历史抓包，确认 F3 到达计数/时效正常（验证解析链路，不替代真实 broker）
 

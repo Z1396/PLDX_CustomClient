@@ -1,6 +1,6 @@
 // perf_stats.hpp：运行期性能指标采集（渲染耗时、视频全链路计数/速率/帧龄、队列深度）。
-// 设计原则：写入方只做原子计数或单次时间戳计算；UI 按固定间隔取快照。速率窗口的分桶
-// 仅在 UI/测试快照调用中维护，视频热路径不加锁、不分配内存。
+// 设计原则：写入方只做原子计数或单次时间戳计算；主循环每帧推进速率采样，UI 按固定间隔取快照。
+// 速率窗口的分桶只在 TickRates（主线程）中维护，快照只读；视频热路径不加锁、不分配内存。
 #pragma once
 
 // [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
@@ -28,8 +28,14 @@ struct Metrics {
     double frame_ms = 0.0;
     // 主线程纯 CPU 耗时（事件泵 -> ImGui::Render，不含 Present 等待）
     double main_cpu_ms = 0.0;
-    // 渲染帧率
+    // 渲染帧率（由整帧 EMA 反推，保留用于兼容旧展示）
     float fps = 0.0f;
+    // 实测 RenderFrame 提交次数/秒（1s/5s 窗口，每帧推进采样，不依赖面板是否打开）
+    double render_fps_1s = 0.0;
+    double render_fps_5s = 0.0;
+    // Present/驱动等待的近似值：frame_ms - main_cpu_ms，可能包含 GPU 与窗口系统等待，
+    // 不是精确的 Present 函数耗时。
+    double present_wait_ms = 0.0;
 
     // 最近 256 个样本的分位数：滑动平均值会被偶发尖峰/低负载稀释，长尾必须看 P95/P99。
     double decode_p95 = 0.0;
@@ -103,8 +109,26 @@ struct Metrics {
     uint64_t displayed_frames = 0;
     double display_fps_1s = 0.0;
     double display_fps_5s = 0.0;
-    // 最近显示帧“重组完成→UI 取帧上传”耗时
+    // 最近显示帧“重组完成→主循环完成 RenderFrame 调用”耗时
     double frame_age_ms = 0.0;
+
+    // 上传槽忙而跳过的新帧数；不是上传错误。
+    uint64_t upload_skipped = 0;
+    // 实际独立 vkQueueSubmit 的动态视频上传次数；合并路径应保持 0。
+    uint64_t upload_submits = 0;
+    // Convert 之前因显示队列超过高水位而丢弃的解码帧数。
+    uint64_t preconvert_dropped = 0;
+    // MQTT 可覆盖状态合并、可靠消息背压等待和停止拒绝次数。
+    uint64_t mqtt_merged = 0;
+    uint64_t mqtt_backpressure = 0;
+    uint64_t mqtt_stopped = 0;
+    // 可选 GPU timestamp；不可用时为 -1，避免把“没有数据”显示成 0。
+    double gpu_upload_ms = -1.0;
+    double gpu_render_ms = -1.0;
+    // 实际呈现模式、交换链图像数和零拷贝路径状态（由平台/视频层发布）。
+    std::string present_mode = "unknown";
+    uint32_t swapchain_images = 0;
+    std::string zero_copy_status = "cpu";
 };
 
 void RecordDecode(double milliseconds);
@@ -113,12 +137,25 @@ void RecordUpload(double milliseconds);
 void RecordUi(double milliseconds);
 void RecordFrame(double milliseconds);
 void RecordMainCpu(double milliseconds);
+// 主循环每帧调用：推进速率窗口采样，使 F12 打开时 1s/5s 速率已有完整历史。
+void TickRates(std::chrono::steady_clock::time_point now);
+// 每次主循环完成 RenderFrame 调用时调用：累计实测渲染帧数（交换链内部跳过时为近似口径）。
+void RecordRenderedFrame();
 void RecordVideoSize(int width, int height);
 void RecordQueues(int udp_queue_depth);
 void RecordMqttQueue(int depth);
 void RecordVideoPool(int in_use);
 void RecordPacketHandle(double milliseconds);
 void AddDroppedFrame();
+// 性能路径事件：只做 relaxed 原子计数，可在视频/IO/主线程调用。
+void AddUploadSkipped();
+void AddUploadSubmit();
+void AddPreconvertDropped();
+void RecordMqttQueueStats(std::uint64_t merged, std::uint64_t backpressure,
+                          std::uint64_t stopped);
+void RecordGpuTiming(double upload_ms, double render_ms);
+void RecordPresentInfo(std::string_view mode, std::uint32_t image_count);
+void RecordZeroCopyStatus(std::string_view status);
 
 // 视频计数。热路径只做 relaxed 原子加；index 由枚举边界检查。
 void AddVideoCounter(video::VideoCounter counter, std::uint64_t delta = 1);
@@ -126,6 +163,7 @@ std::uint64_t GetVideoCounter(video::VideoCounter counter);
 
 // 解码/显示事件同时推进计数并计算对应帧龄。时间点来自该 AU 重组完成时刻。
 void RecordDecodedFrame(std::chrono::steady_clock::time_point reassembled_at);
+// 本次上传的新视频帧走完 RenderFrame 调用后记录；旧的"取帧即显示"口径已废弃。
 void RecordDisplayedFrame(std::chrono::steady_clock::time_point reassembled_at);
 void RecordPipelineState(video::VideoCodec codec, video::CodecMode mode,
                          bool available, bool waiting_keyframe);

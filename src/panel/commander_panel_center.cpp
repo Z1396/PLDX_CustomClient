@@ -1,4 +1,8 @@
 // commander_panel_center.cpp：指挥台中栏（KPI / 事件流 / 关键机制）。
+//
+// 全部为 ImDrawList 立即模式绘制：数据来自 State 的全局状态快照（控制度/伤害/经济/机制/日志），
+// 由指挥台主绘制函数每帧在 UI 线程调用一次；本文件不发指令，唯一例外是「激活能量机关」按钮
+// 经 CommandActions 下发 activate=1（需二次确认 + 10Hz 限频）。
 #include "commander_panel_internal.hpp"
 #include "commander_panel_controls.hpp"
 #include "commander_panel_layout.hpp"
@@ -8,8 +12,6 @@
 #include "app/team_util.hpp"
 // 能量机关激活与限频查询
 #include "io/command_actions.hpp"
-// FormatClock
-#include "ui/format_utils.hpp"
 #include "ui/hud_primitives.hpp"
 
 #include <algorithm>
@@ -19,10 +21,16 @@
 namespace RoboGo::panel::detail {
 
 using RoboGo::app::team_util::WeAreRed;
-using RoboGo::ui::FormatClock;
 using RoboGo::ui::hud::AddText;
 using RoboGo::ui::WithAlpha;
 
+/**
+ * @brief 中栏顶部 KPI 卡：控制度 / 总伤害 / 存活 / 剩余经济四格 + 双色控制度带。
+ * @param ours/theirs 我方/敌方队色，已由调用方按 WeAreRed 解析好。
+ * @param s DPI 缩放，本函数内所有像素常量都乘 s。
+ * @note 存活数把「血量未知」也计入存活（未知 != 阵亡），避免数据未到时报 0 制造恐慌。
+ * @note 控制度带按 cp_ally/(cp_ally+cp_enemy) 分界；双方都为 0 时各占一半。
+ */
 void DrawKpi(const State &state, ImDrawList *dl, const ImVec2 p, const float width,
              const float height, const Colors &c, const ImU32 ours, const ImU32 theirs,
              const float s) {
@@ -34,6 +42,7 @@ void DrawKpi(const State &state, ImDrawList *dl, const ImVec2 p, const float wid
     const uint32_t cp_enemy = unit.has_value() ? unit->total_cp_enemy() : 0;
     const uint32_t dmg_ally = unit.has_value() ? unit->total_damage_ally() : 0;
     const uint32_t dmg_enemy = unit.has_value() ? unit->total_damage_enemy() : 0;
+    // 阵营编号约定：本行用 slot.id（红 1~7）与其 +100（蓝 101~107）分别取双方血量。
     int ally_alive = 0;
     int enemy_alive = 0;
     for (const RobotSlotDef &slot : kRobotSlots) {
@@ -53,6 +62,7 @@ void DrawKpi(const State &state, ImDrawList *dl, const ImVec2 p, const float wid
     const char *keys[4] = {"控制度", "总伤害", "存活", "剩余经济"};
     const char *values[4] = {cp_text, dmg_text, alive_text, gold_text};
 
+    // 四格等宽：先扣掉左右各 16*s 内边距再均分，避免首尾列贴边。
     const float cell_w = (width - 32.0f * s) / 4.0f;
     for (int i = 0; i < 4; ++i) {
         const float x = p.x + 16.0f * s + cell_w * static_cast<float>(i);
@@ -76,6 +86,13 @@ void DrawKpi(const State &state, ImDrawList *dl, const ImVec2 p, const float wid
     }
 }
 
+/**
+ * @brief 中栏事件流：合并系统日志与车辆日志，按 sequence 倒序展示最新至多 5 条。
+ * @param width 预留列宽（当前未启用截断），保留以便与下方区块对齐。
+ * @param height 可用高度；行高 27*s，越界的行直接截断，不提供滚动。
+ * @note 左侧色条：type==2 红（错误）、type==1 琥珀（警告）、其余灰；重复事件在文案后追加 ×N。
+ * @note 只保留最近 5 条：本区块是"刚刚发生了什么"的提示，不是完整日志（完整记录见日志面板）。
+ */
 void DrawEvents(const State &state, ImDrawList *dl, const ImVec2 p, const float width,
                 const float height, const Colors &c, const float s) {
     // 事件流按列宽截断暂未启用，保留参数与下方区块对齐
@@ -84,13 +101,15 @@ void DrawEvents(const State &state, ImDrawList *dl, const ImVec2 p, const float 
     entries.reserve(state.system_logs.size() + state.vehicle_logs.size());
     for (const LogEntry &entry : state.system_logs) entries.push_back(&entry);
     for (const LogEntry &entry : state.vehicle_logs) entries.push_back(&entry);
+    // 两个来源共用全局递增序号，合并后排序才能得到统一时间线。
     std::ranges::sort(entries, [](const LogEntry *a, const LogEntry *b) { return a->sequence > b->sequence; });
 
     if (entries.empty()) {
         AddText(dl, ImVec2(p.x, p.y + 6.0f * s), c.dim, "暂无事件", 11.5f);
         return;
     }
-    const size_t count = std::min<size_t>(entries.size(), 8);
+    // 最多 5 条：事件流只用于"最近发生了什么"，再多会把中栏撑满。
+    const size_t count = std::min<size_t>(entries.size(), 5);
     const float row_h = 27.0f * s;
     const float max_y = p.y + height;
     for (size_t i = 0; i < count; ++i) {
@@ -114,6 +133,8 @@ void DrawEvents(const State &state, ImDrawList *dl, const ImVec2 p, const float 
 
 namespace {
 
+// 「激活能量机关」按钮的本地 UI 状态：是否处于二次确认、上次下发结果。
+// 只影响按钮文案与反馈行，不属于协议状态；进程内保存，重启后回到初始态。
 struct RuneActivateUiState {
     bool confirming = false;
     bool has_result = false;
@@ -123,6 +144,16 @@ RuneActivateUiState g_rune_activate_ui;
 
 }  // namespace
 
+/**
+ * @brief 关键机制卡：4 项状态（能量机关/飞镖闸门/哨兵姿态/护甲状态）+ 激活入口。
+ * @param mqtt_client 保留形参：指令统一走 CommandActions，本函数不直接发布。
+ * @param height 卡片高度；说明文字只在底部空间足够时绘制。
+ * @note 精简原则：堡垒、前哨站、科技等级已由左栏建筑与资源摘要展示，这里不再重复；
+ *       保留的 4 项都是需要指挥手关注或干预的实时状态。
+ * @note 协议字段映射：rune_status 1=未激活 2=激活中 其他=已激活；
+ *       dart.open 2/1/0=已开启/开启中/已关闭；posture_id 1/2/3=进攻/防御/移动；
+ *       base_status 0/1/2=100% 防御增益/未展开/已展开。
+ */
 void DrawMechanisms(const State &state, RoboGo::io::MqttClient &mqtt_client,
                     ImDrawList *dl, const ImVec2 p, const float width, const float height,
                     const Colors &c, const float s) {
@@ -132,24 +163,12 @@ void DrawMechanisms(const State &state, RoboGo::io::MqttClient &mqtt_client,
     Card(dl, p, q, c, kCardRadius * s, c.surface);
     AddText(dl, ImVec2(p.x + 14.0f * s, p.y + 12.0f * s), c.text2, "关键机制", 10.5f);
 
+    // 每个字段先给「未同步/无数据」兜底文案，收到对应 proto 后再覆盖。
     char rune[48] = "未激活 · 0 环";
     if (state.rune_status_sync.has_value()) {
         const auto &v = *state.rune_status_sync;
         const char *status = v.rune_status() == 1 ? "未激活" : v.rune_status() == 2 ? "激活中" : "已激活";
         std::snprintf(rune, sizeof(rune), "%s · %.1f 环", status, static_cast<double>(v.average_rings()));
-    }
-    char fort[48] = "无占领计时";
-    char enemy_fort[48] = "等待数据";
-    if (state.global_special_mechanism.has_value()) {
-        const auto &m = *state.global_special_mechanism;
-        bool any = false;
-        for (int i = 0; i < m.mechanism_id_size(); ++i) {
-            const uint32_t id = m.mechanism_id(i);
-            const int32_t sec = i < m.mechanism_time_sec_size() ? m.mechanism_time_sec(i) : 0;
-            if (id == 1) { std::snprintf(fort, sizeof(fort), "%s", FormatClock(sec).c_str()); any = true; }
-            if (id == 2) { std::snprintf(enemy_fort, sizeof(enemy_fort), "%s", FormatClock(sec).c_str()); any = true; }
-        }
-        if (!any) std::snprintf(fort, sizeof(fort), "无占领计时");
     }
     char dart[48] = "已关闭";
     if (state.dart_select_target_status_sync.has_value()) {
@@ -164,48 +183,34 @@ void DrawMechanisms(const State &state, RoboGo::io::MqttClient &mqtt_client,
                       v.posture_id() == 1 ? "进攻" : v.posture_id() == 2 ? "防御"
                       : v.posture_id() == 3 ? "移动" : "未知");
     }
-    char outpost[48] = "等待数据";
     char armor[48] = "等待数据";
-    char tech[24] = "0";
     if (state.global_unit_status.has_value()) {
         const auto &u = *state.global_unit_status;
-        const uint32_t status = WeAreRed(state) ? u.outpost_r_status() : u.outpost_b_status();
-        std::snprintf(outpost, sizeof(outpost), "%s",
-                      status == 1 ? "我方完全" : status == 2 ? "我方临时"
-                      : status == 3 ? "敌方临时" : status == 4 ? "敌方完全" : "未知");
         std::snprintf(armor, sizeof(armor), "%s",
                       u.base_status() == 0 ? "100% 防御增益" : u.base_status() == 1 ? "未展开" : "已展开");
     }
-    if (state.global_logistics_status.has_value()) {
-        std::snprintf(tech, sizeof(tech), "%u", state.global_logistics_status->tech_level());
-    }
 
-    const char *labels[8] = {"能量机关", "堡垒", "飞镖闸门", "前哨站", "哨兵姿态", "护甲状态", "对方堡垒", "科技等级"};
-    const char *values[8] = {rune, fort, dart, outpost, sentry, armor, enemy_fort, tech};
-    // 高度不足时切成「4 行 × 2 列」：地图占满宽度后下方只剩约 150px，单列会丢掉后半状态。
-    // 高度充足时保持原来的单列 8 行，观感不变；列宽由调用方在 compact 模式下加宽。
-    const bool two_columns = height < 220.0f * s;
-    const int rows = two_columns ? 4 : 8;
-    const float row_h = (two_columns ? 19.0f : 20.0f) * s;
-    const float inner_w = width - 28.0f * s;
-    const float col_gap = 12.0f * s;
-    const float col_w = two_columns ? (inner_w - col_gap) * 0.5f : inner_w;
+    // 4 项都保留单列：屏幕再矮也能完整显示，不需要 4×2 的紧凑排布。
+    const char *labels[4] = {"能量机关", "飞镖闸门", "哨兵姿态", "护甲状态"};
+    const char *values[4] = {rune, dart, sentry, armor};
+    constexpr int kRows = 4;
+    const float row_h = 20.0f * s;
     const float top = p.y + 46.0f * s;
-    const float note_y = top + static_cast<float>(rows) * row_h + 6.0f * s;
-    const bool show_note = note_y + 30.0f * s <= q.y - 6.0f * s;
-    const float list_bottom = q.y - (show_note ? 30.0f : 6.0f) * s;
-    for (int i = 0; i < 8; ++i) {
-        const int col = two_columns ? i / rows : 0;
-        const int row = two_columns ? i % rows : i;
-        const float x = p.x + 14.0f * s + static_cast<float>(col) * (col_w + col_gap);
-        const float y = top + static_cast<float>(row) * row_h;
-        // 单项越界只跳过自己，不阻断另一列
+    // 说明文字固定在卡片底部：状态与说明之间自然留白，避免卡片头重脚轻。
+    const float note_h = 30.0f * s;
+    const bool show_note = top + static_cast<float>(kRows) * row_h + note_h + 6.0f * s <= q.y;
+    const float note_y = q.y - 6.0f * s - 30.0f * s;
+    const float list_bottom = show_note ? note_y - 6.0f * s : q.y - 6.0f * s;
+    for (int i = 0; i < kRows; ++i) {
+        const float y = top + static_cast<float>(i) * row_h;
+        // 单项越界只跳过自己
         if (y + row_h > list_bottom) continue;
-        KvRow(dl, ImVec2(x, y), col_w, c, labels[i], values[i], s);
+        KvRow(dl, ImVec2(p.x + 14.0f * s, y), width - 28.0f * s, c, labels[i], values[i], s);
     }
 
     // 能量机关受控入口固定在「关键机制」标题右侧：首次点击只展开二次确认，
     // 再次点击「确认发送」才下发；不自动循环，也不绑定 Esc 或其他键位。
+    // RuneLinkReady 表示 MQTT 已连接且订阅已确认；未就绪时「确认发送」置灰、不会真正下发。
     const bool connected = RoboGo::io::CommandActions::Default().RuneLinkReady();
     const long long cooldown_ms = RoboGo::io::CommandActions::Default().RuneCooldownMs();
     const bool rate_limited = cooldown_ms > 0;
@@ -214,10 +219,12 @@ void DrawMechanisms(const State &state, RoboGo::io::MqttClient &mqtt_client,
     const float cancel_w = 42.0f * s;
     const float confirm_w = 72.0f * s;
     const float activate_w = 104.0f * s;
+    // 按钮右对齐贴卡片右上角；进入确认态后整组左移，为「取消 + 确认发送」腾位。
     float action_x = q.x - 14.0f * s - activate_w;
     if (g_rune_activate_ui.confirming) {
         action_x = q.x - 14.0f * s - cancel_w - action_gap - confirm_w;
     }
+    // 「激活」按钮只负责展开/收起二次确认，本身不发送任何指令。
     if (DeckButton(g_rune_activate_ui.confirming ? "取消" : "激活能量机关",
                    ImVec2(action_x, p.y + 7.0f * s),
                    ImVec2(g_rune_activate_ui.confirming ? cancel_w : activate_w, action_h),
@@ -226,6 +233,7 @@ void DrawMechanisms(const State &state, RoboGo::io::MqttClient &mqtt_client,
                                                  : "需二次确认；每次确认只发送一次 activate=1。")) {
         g_rune_activate_ui.confirming = !g_rune_activate_ui.confirming;
     }
+    // 确认按钮在未连接或限频时置灰，tooltip 说明原因，避免操作手反复点。
     if (g_rune_activate_ui.confirming) {
         if (DeckButton("确认发送", ImVec2(action_x + cancel_w + action_gap, p.y + 7.0f * s),
                        ImVec2(confirm_w, action_h), ButtonKind::Danger,
@@ -233,6 +241,7 @@ void DrawMechanisms(const State &state, RoboGo::io::MqttClient &mqtt_client,
                        !connected ? "MQTT 未连接或订阅未就绪，不会发送。"
                                   : rate_limited ? "10Hz 限频中，请稍候。"
                                                  : "仅发送一次 activate=1，不会自动循环。")) {
+            // 仅此处真正下发 activate=1；限频失败保留确认态允许重试，其他结果收起确认防止重复发送。
             const auto result = RoboGo::io::CommandActions::Default().ActivateRune();
             g_rune_activate_ui.has_result = true;
             g_rune_activate_ui.last_result = result;
@@ -242,6 +251,7 @@ void DrawMechanisms(const State &state, RoboGo::io::MqttClient &mqtt_client,
         }
     }
 
+    // 反馈行按「未连接 > 限频 > 上次结果 > 就绪」的优先级出文案，颜色随状态切换。
     char rune_feedback[128];
     const char *link_text = connected ? "已连接" : "未连接";
     if (!connected) {

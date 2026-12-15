@@ -1,4 +1,10 @@
 // P0 基础设施回归：TimedState 时效判定 + CommandService 预检/限频/幂等/回执/超时。
+//
+// 锁死的契约：
+// 1) TimedState 的 Unknown/Fresh/Stale/Lost 四态转换与“断链只标记已有数据”的语义；
+// 2) CommandService 在协议校验失败、断链、限频、幂等窗口、未确认关键动作时都不得发布，
+//    并且回执/超时/断链取消三种终态要能被审计记录如实反映。
+// 失败意味着：可能出现“非法或重复指令被发到裁判系统”，或面板显示的指令状态与真实链路不一致。
 #include "io/command_service.hpp"
 #include "state/timed_state.hpp"
 #include <messages.pb.h>
@@ -11,8 +17,10 @@
 
 namespace {
 
+// 失败计数：只统计失败，不中断执行，保证一次运行能看到全部问题。
 int g_failures = 0;
 
+// 布尔断言：失败时打印用例说明。
 void Check(const bool condition, const char *message) {
     if (!condition) {
         std::printf("[FAIL] %s\n", message);
@@ -20,6 +28,7 @@ void Check(const bool condition, const char *message) {
     }
 }
 
+// 整数断言：失败信息带实际值与期望值，便于直接定位边界差一错误。
 void CheckEq(const long long actual, const long long expected, const char *message) {
     if (actual != expected) {
         std::printf("[FAIL] %s（实际 %lld，期望 %lld）\n", message, actual, expected);
@@ -27,6 +36,12 @@ void CheckEq(const long long actual, const long long expected, const char *messa
     }
 }
 
+/**
+ * @brief 逐条验证时效状态机的转换与边界。
+ * @note 时间点全部由用例注入（t0 / t0+timeout），不依赖真实时钟，因此不会出现偶发失败。
+ *       重点边界：恰好超时窗口之外判 Stale、MarkLost 不改变 Unknown、重新收到数据能恢复 Fresh、
+ *       高频 topic（CustomByteBlock，50Hz）的超时窗口明显短于 1Hz topic。
+ */
 void TestTimedState() {
     using namespace RoboGo::state;
     TimedState timed;
@@ -68,11 +83,19 @@ void TestTimedState() {
     CheckEq(static_cast<long long>(timed.LostCount()), 0, "timed: Reset 后 LostCount 为 0");
 }
 
+// MQTT 替身：只记录 publish 调用并暴露可切换的连接状态，
+// 让 CommandService 的“是否真的发出去”可以被直接断言，而不需要启动 broker。
 struct FakeTransport {
     bool connected = true;
     std::vector<std::pair<std::string, std::string>> published;
 };
 
+/**
+ * @brief 按 9 个场景验证提交门禁与状态机。
+ * @note 时钟通过 lambda 注入并由用例手动推进 now，避免 sleep 让测试变慢或不稳定。
+ *       断言重点始终是“该拒绝的没有 publish、该发布的恰好 publish 一次”，
+ *       以及审计记录的 status/detail 与预期终态一致。
+ */
 void TestCommandService() {
     using namespace RoboGo::io;
     using Clock = CommandService::Clock;
@@ -125,6 +148,7 @@ void TestCommandService() {
     Check(result.accepted, "command: 超过 3s 后地图点击应恢复");
 
     // 4) 普通指令的限频 + 幂等窗口。
+    // 注意：这里隔 1s 再提交，是为了先跨过 100ms 限频，单独验证 150ms 幂等窗口的行为。
     now += std::chrono::seconds(1);
     result = service.Submit("CommonCommand", common, common_options);
     Check(result.accepted, "command: 首条 CommonCommand 应提交");
@@ -209,6 +233,10 @@ void TestCommandService() {
 
 }  // namespace
 
+/**
+ * @brief 依次跑 TimedState 与 CommandService 两组用例。
+ * @return 0 表示无失败，1 表示至少一条失败。
+ */
 int main() {
     TestTimedState();
     TestCommandService();

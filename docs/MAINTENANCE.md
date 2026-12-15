@@ -121,9 +121,9 @@ make -j"$(nproc)" && make install
 
 ## 5. 配置与持久化
 
-- 配置文件：`$XDG_CONFIG_HOME/robogo/config.ini`，未设置时为 `~/.config/robogo/config.ini`
-- 键：`mqtt_server=tcp://host:port`、`radar_wire_format=nested|flat`
-- 写入是「读旧文件 + 替换两行 + 原子替换」，不会覆盖其他键。
+- 配置文件：`config.toml`（TOML 子集：分节 + `key = "value"`）。查找顺序：运行目录 `./config.toml` 优先，其次 `RoboGo` 可执行文件同目录；启动日志会打印实际生效路径
+- 键：`[mqtt] server = "host:port"`、`[radar] wire_format = "nested"|"flat"`
+- 写入是「读旧文件 + 更新已知项 + 原子替换」，写回"当前生效的那份"配置；旧版 `~/.config/robogo/config.ini` 仅在 `config.toml` 不存在时一次性兼容读取。
 
 ## 6. 排障
 
@@ -145,7 +145,7 @@ make -j"$(nproc)" && make install
 - 代码未提交时：`git diff` 查看改动，按文件 `git checkout -- <file>` 回滚；新增文件直接删除。
 - 已提交时：`git revert <commit>`。
 - 构建产物：删除 `build/linux-release` 后重新 `python3 build.py --release --no-run`。
-- 配置异常：删除 `~/.config/robogo/config.ini`（会回退默认 `192.168.12.1:3333` 与 nested）。
+- 配置异常：删除可执行文件同目录的 `config.toml`（会回退默认 `192.168.12.1:3333` 与 nested）。
 
 ## 8. 扩展测试
 

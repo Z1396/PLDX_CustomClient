@@ -44,6 +44,7 @@ set(RM2027_SDK_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src")
 set(RM2027_SDK_COMMON_SOURCES
     "${RM2027_SDK_SOURCE_DIR}/client.cpp"
     "${RM2027_SDK_SOURCE_DIR}/message_codec.cpp"
+    "${RM2027_SDK_SOURCE_DIR}/message_codec_decode.cpp"
     "${RM2027_SDK_SOURCE_DIR}/video_receiver.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/../src/protocol/message_metadata.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/../gen/messages.pb.cc"
@@ -100,6 +101,8 @@ add_library(rm2027_c SHARED
     ${RM2027_SDK_COMMON_SOURCES}
     ${RM2027_SDK_VIDEO_SOURCES}
     "${RM2027_SDK_SOURCE_DIR}/rm2027_c.cpp"
+    "${RM2027_SDK_SOURCE_DIR}/rm2027_c_json.cpp"
+    "${RM2027_SDK_SOURCE_DIR}/rm2027_c_fields.cpp"
     "${RM2027_SDK_SOURCE_DIR}/rm2027_c_video.cpp"
 )
 set_target_properties(rm2027_c PROPERTIES

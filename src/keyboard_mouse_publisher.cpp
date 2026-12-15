@@ -96,12 +96,10 @@ static void PublishKeyboardMouseOnce() {
     const bool in_game_mode = g_state.game_mode_enabled.load(std::memory_order_acquire);
 
     // 断链失效安全：不再发送，并清零按键状态；重连后不会把断链前的“按住”状态带回去。
-    if (g_state.publisher_client->get_connection_state() !=
-        RoboGo::io::MqttClient::ConnectionState::Connected) {
+    if (g_state.publisher_client->get_connection_state() != RoboGo::io::MqttClient::ConnectionState::Connected) {
         release_all_inputs();
         // 比赛中的断链直接判定控制失效；赛前断链不告警。只在状态翻转时记一条，避免 71Hz 刷屏。
-        if (in_game_mode &&
-            !g_state.control_watchdog_expired.exchange(true, std::memory_order_acq_rel)) {
+        if (in_game_mode && !g_state.control_watchdog_expired.exchange(true, std::memory_order_acq_rel)) {
             SPDLOG_ERROR("控制看门狗触发：MQTT 断链，已释放按键并停止上报");
         } else if (!in_game_mode) {
             g_state.control_watchdog_expired.store(false, std::memory_order_release);

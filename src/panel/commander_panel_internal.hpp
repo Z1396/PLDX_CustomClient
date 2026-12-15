@@ -78,8 +78,7 @@ void DrawMechanisms(const State &state, RoboGo::io::MqttClient &mqtt_client,
                     const RoboGo::ui::hud::Colors &c, float s);
 
 // 右栏（定义在 commander_panel_right.cpp）。
-void DrawRightColumn(const State &state, RoboGo::io::MqttClient &mqtt_client,
-                     bool video_ready, const Layout &layout, ImDrawList *dl,
+void DrawRightColumn(const State &state, const Layout &layout, ImDrawList *dl,
                      const RoboGo::ui::hud::Colors &c, ImU32 ours, ImU32 theirs, float s);
 
 }  // namespace RoboGo::panel::detail

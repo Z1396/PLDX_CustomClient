@@ -29,6 +29,10 @@ namespace RoboGo::platform {
         FrameRender(draw_data);
         // 将完成的帧呈现到屏幕
         FramePresent();
+        if (gpu_timestamps_.enabled()) {
+            gpu_timestamps_.Poll(device_);
+            gpu_timestamps_.AdvanceFrame();
+        }
     }
 
     /**
@@ -88,6 +92,8 @@ namespace RoboGo::platform {
         }
         // 交换链已过期，本帧无法渲染
         if (err == VK_ERROR_OUT_OF_DATE_KHR) {
+            // 本次拷贝尚未进入任何已提交的主命令缓冲；作废 pending，防止重建后写到新槽。
+            if (textures_) textures_->CancelPendingUpload();
             // 本帧直接返回，等下帧重建后再画
             return;
         }
@@ -123,6 +129,14 @@ namespace RoboGo::platform {
         err = vkBeginCommandBuffer(frame->CommandBuffer, &begin_info);
         // 检查开始结果
         CheckVkResult(err);
+        gpu_timestamps_.BeginRender(frame->CommandBuffer);
+        const bool merged_upload = textures_ && textures_->HasPendingUpload();
+        if (merged_upload) {
+            (void)textures_->RecordPendingUpload(
+                    frame->CommandBuffer,
+                    gpu_timestamps_.enabled() ? gpu_timestamps_.pool_handle() : VK_NULL_HANDLE,
+                    gpu_timestamps_.enabled() ? gpu_timestamps_.upload_first_query() : 0);
+        }
 
         // 配置渲染通道（渲染目标、区域、清屏值）并开/关渲染通道，由 ImGui Vulkan 后端绘制。
         VkRenderPassBeginInfo render_pass_info = {};
@@ -147,23 +161,31 @@ namespace RoboGo::platform {
         ImGui_ImplVulkan_RenderDrawData(draw_data, frame->CommandBuffer);
         // 退出渲染通道
         vkCmdEndRenderPass(frame->CommandBuffer);
+        gpu_timestamps_.EndRender(frame->CommandBuffer);
 
         // 提交命令：等待“图像获取”信号；时间线可用时，同时等待本帧视频纹理上传完成。
         const bool timeline_enabled = textures_ && textures_->timeline_supported();
         const VkSemaphore timeline_semaphore =
                 timeline_enabled ? textures_->timeline_semaphore() : VK_NULL_HANDLE;
-        VkSemaphore wait_semaphores[2] = {image_acquired_semaphore, timeline_semaphore};
-        VkPipelineStageFlags wait_stages[2] = {
+        VkSemaphore wait_semaphores[3] = {image_acquired_semaphore, timeline_semaphore,
+                                          timeline_semaphore};
+        VkPipelineStageFlags wait_stages[3] = {
                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT};
-        uint64_t wait_values[2] = {0, 0};
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT};
+        uint64_t wait_values[3] = {0, 0, 0};
         uint32_t wait_count = 1;
         if (timeline_enabled) {
             const uint64_t upload_value = textures_->CurrentVideoUploadValue();
-            if (upload_value > 0) {
-                // 片元着色器采样前等待上传拷贝完成
+            if (upload_value > 0 && !merged_upload) {
+                // 片元着色器采样前等待独立上传拷贝完成
                 wait_values[1] = upload_value;
                 wait_count = 2;
+            }
+            if (merged_upload) {
+                // 同一命令缓冲内的拷贝必须等该槽上一次渲染读取结束；屏障负责后续采样顺序。
+                wait_values[2] = textures_->PendingUploadRenderValue();
+                if (wait_values[2] > 0) wait_count = 3;
             }
         }
 
@@ -216,8 +238,9 @@ namespace RoboGo::platform {
         // 检查提交结果
         CheckVkResult(err);
         if (timeline_enabled) {
-            // 记录本帧渲染值：上传路径复写该槽位前会等待它，保证不再采样旧图像。
+            // 记录本帧渲染值：后续独立上传据此等待 GPU 读取结束。
             textures_->RecordVideoRenderValue(render_value);
+            if (merged_upload) textures_->CompletePendingUpload(render_value);
         }
     }
 

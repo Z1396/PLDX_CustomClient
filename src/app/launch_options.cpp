@@ -131,6 +131,13 @@ LaunchOptions ParseLaunchOptions(const std::vector<std::string> &args) {
         options.radar_wire_format = RoboGo::protocol::RadarWireFormat::Nested;
     }
 
+    // 性能参数：配置先加载，命令行在下面的扫描中覆盖。
+    auto configured_performance = RoboGo::app::LoadPerformanceSettings();
+    options.performance = configured_performance.values;
+    for (const auto &warning : configured_performance.warnings) {
+        SPDLOG_WARN("{}", warning);
+    }
+
     // 抓包档位：环境变量先给一个默认值，命令行随后可覆盖（便于比赛现场临时切换）
     if (const char *capture_env = std::getenv("ROBOGO_CAPTURE"); capture_env != nullptr && capture_env[0] != '\0') {
         // 读取环境变量档位
@@ -244,11 +251,23 @@ LaunchOptions ParseLaunchOptions(const std::vector<std::string> &args) {
             }
             // 跳过已消费的值
             ++i;
+        } else {
+            // 性能参数集中解析；命中带值选项时跳过下一个参数。
+            bool consumed_value = false;
+            if (RoboGo::app::ParsePerformanceCommandLine(args, i, options.performance,
+                                                          consumed_value)) {
+                if (consumed_value) ++i;
+            }
         }  // if-else-if 结束(其它参数忽略)
     }
 
     // 将字符串端点解析为 host/port
     ParseNetworkEndpoints(options);
+    // 命令行也可能给非法值：统一回退并记录，避免把越界参数传进图形/队列层。
+    std::vector<std::string> cli_warnings;
+    options.performance = RoboGo::app::SanitizePerformanceSettings(
+            options.performance, &cli_warnings, "command-line");
+    for (const auto &warning : cli_warnings) SPDLOG_WARN("{}", warning);
     // 返回最终选项
     return options;
 }

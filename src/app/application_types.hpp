@@ -8,6 +8,8 @@
 #include "imgui.h"
 // 雷达线上格式（nested/flat）配置
 #include "protocol/radar_wire.hpp"
+#include "app/performance_settings.hpp"
+#include "app/video_frame.hpp"
 #include "video/video_types.hpp"
 // FFmpeg 为 C 接口，需按 C 链接方式包含
 extern "C" {
@@ -22,19 +24,6 @@ extern "C" {
 // 应用层公共数据结构：定义视频帧、UI 日志、纹理槽/视图及启动参数等类型。
 // 进入应用层命名空间
 namespace RoboGo::app {
-
-// 视频帧：承载一帧已解码为 RGBA 的像素数据及其尺寸，用于纹理上传。
-// 视频帧结构：后台线程写入，经无锁队列移动语义交给 UI 线程消费
-struct VideoFrame {
-    // 连续的 RGBA 像素数据(宽*高*4 字节)
-    std::vector<uint8_t> buffer;
-    // 帧宽度(像素)
-    int width = 0;
-    // 帧高度(像素)
-    int height = 0;
-    // 对应压缩 AU 重组完成时刻（帧龄统计）
-    std::chrono::steady_clock::time_point reassembled_at{};
-};
 
 // UI 日志消息：由后台线程产生、供界面日志面板显示、带类型标记的文本内容。
 // 单条待显示的日志：由后台线程产生，供日志面板显示
@@ -109,6 +98,9 @@ struct LaunchOptions {
     protocol::RadarWireFormat radar_wire_format = protocol::RadarWireFormat::Nested;
     // 命令行是否显式指定（用于启动后持久化）
     bool radar_wire_format_explicit = false;
+
+    // 已完成范围校验的性能/诊断参数。
+    PerformanceSettings performance;
 
     // 外接 RS232 手柄：2027 规则已取消「自定义控制器」类别，操作间也不再提供 RS232 口，
     // 它只能作为自定义终端自己的输入外设（手柄 RS232 → USB 转串口 → 本机 COM 口）。

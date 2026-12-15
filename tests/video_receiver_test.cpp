@@ -1,4 +1,9 @@
-// UDP 分片重组计数、参数集资源和 FFmpeg 解码器能力的独立测试。
+// video_receiver_test.cpp：UDP 分片重组计数、参数集资源和 FFmpeg 解码器能力的独立测试。
+//
+// 锁死的契约：8 字节分片头的大端布局、按分片索引拼接、16bit 帧号回绕不产生 gap、
+// 各类异常包只累加对应计数器、内嵌 HEVC 参数集恰好 94 字节、池化/大分片两条分配路径、
+// libyuv ABGR 在小端平台的内存序（直接决定 Vulkan 纹理颜色是否正确）。
+// 失败意味着：线上分片解析或渲染颜色链路的静默回归——面板数字看着正常但画面/统计已经错了。
 #include <arpa/inet.h>
 #include <cstdio>
 #include <cstring>
@@ -15,9 +20,11 @@
 #include <libyuv.h>
 namespace {
 
+// 单进程内的断言计数：本文件是独立可执行，不与其他测试共享状态。
 int checks = 0;
 int failures = 0;
 
+// 布尔断言：失败只打印不中断，保证一次运行能看到全部回归点。
 void Check(bool condition, const char *what) {
     ++checks;
     if (!condition) {
@@ -26,6 +33,7 @@ void Check(bool condition, const char *what) {
     }
 }
 
+// 整数断言：统一收窄成 long long，失败时同时打印期望与实际，便于一次定位偏移量。
 void CheckEq(long long actual, long long expected, const char *what) {
     ++checks;
     if (actual != expected) {
@@ -36,6 +44,13 @@ void CheckEq(long long actual, long long expected, const char *what) {
 
 using Bytes = std::vector<std::uint8_t>;
 
+/**
+ * @brief 构造一个符合线上格式的 UDP 分片包。
+ * @param frame 16bit 帧号；@param shard 分片索引；@param total 整帧总字节数。
+ * @param payload 分片负载。
+ * @return 8 字节头（frame/shard 大端 uint16，total 大端 uint32）后接 payload。
+ * @note 这个布局就是协议契约本身：改线上格式必须同时改这里，否则测试会先红。
+ */
 Bytes MakePacket(const std::uint16_t frame, const std::uint16_t shard,
                  const std::uint32_t total, const Bytes &payload) {
     Bytes packet(8 + payload.size(), 0);
@@ -49,11 +64,14 @@ Bytes MakePacket(const std::uint16_t frame, const std::uint16_t shard,
     return packet;
 }
 
+// 测试夹具：管理一个真实 VideoShardsManager，并把重组完成的帧与时间戳收集起来。
+// 全程单线程（入队 -> handle_once 在同一线程），因此不需要同步原语。
 struct Harness {
     RoboGo::video::VideoShardsManager manager;
     std::vector<Bytes> frames;
     std::vector<RoboGo::video::VideoShardsManager::TimePoint> times;
 
+    // 注册完成回调：把结果存进成员，供用例直接断言。
     explicit Harness() {
         manager.set_timed_frame_callback(
             [this](const Bytes &frame, RoboGo::video::VideoShardsManager::TimePoint at) {
@@ -62,16 +80,26 @@ struct Harness {
             });
     }
 
+    // 投递一个数据报并立刻处理一次；handle_once 返回 false 说明被 wake 哨兵打断，
+    // 那意味着前面的包没有真正被处理，所以这里直接断言它必须返回 true。
     void Send(const Bytes &packet) {
         manager.on_receive_shard(packet.data(), packet.size());
         Check(manager.handle_once(), "handle_once returns true without wake");
     }
 };
 
+// 读取全局视频计数器（perf_stats 里的进程级原子量），用例内部用差值断言增量。
 std::uint64_t Counter(RoboGo::video::VideoCounter counter) {
     return RoboGo::app::perf::GetVideoCounter(counter);
 }
 
+/**
+ * @brief 覆盖正常重组与各类异常计入项。
+ * @note 断言重点是“每个异常都有专属计数器且互不串味”：重复分片计入 DuplicateShards
+ *       （但它仍是合法数据报，同时计入 Packets/Bytes，见后面的 3 个包断言），
+ *       帧号跨越计入 FrameGaps，坏包计入 BadPackets，未完成帧被挤出重排窗口时计入 AbandonedFrames。
+ *       reset() 后队列必须排空，wake() 必须让 handle_once 返回 false（哨兵语义）。
+ */
 void TestReassemblyCounters() {
     using RoboGo::video::VideoCounter;
     Harness h;
@@ -127,6 +155,10 @@ void TestReassemblyCounters() {
     Check(!h.manager.handle_once(), "wake sentinel stops handler");
 }
 
+/**
+ * @brief 16bit 帧号从 65535 回绕到 0 时仍应连续重组且不产生 gap。
+ * @note 这是最容易写错的一处：帧号比较必须用无符号回绕语义，不能直接做整数相减。
+ */
 void TestWrappedFrameId() {
     Harness h;
     const auto gaps_before = Counter(RoboGo::video::VideoCounter::FrameGaps);
@@ -142,6 +174,11 @@ void TestWrappedFrameId() {
     Check(!h.manager.handle_once(), "wake after wrap test");
 }
 
+/**
+ * @brief 校验内嵌 HEVC 参数集资源本身（VPS/SPS/PPS）。
+ * @note 长度锁死为 94 字节：这份内嵌资源一旦被重新导出/替换，这里先失败，
+ *       而不是等到真机解码时才表现为“首帧黑屏”。
+ */
 void TestEmbeddedParamSets() {
     using namespace RoboGo::video;
     const std::span<const std::uint8_t> data(embedded_hevc_param_sets_2026_data,
@@ -155,6 +192,12 @@ void TestEmbeddedParamSets() {
           "all embedded bytes are parameter NALs");
 }
 
+/**
+ * @brief 解码器能力探测与参数集注入路径。
+ * @note HEVC 是硬性门禁：当前 FFmpeg 必须提供 HEVC 解码/解析器，否则整条视频链路不可用。
+ *       同时验证“关闭内嵌参数集”与“外部参数集文件覆盖内嵌”两种配置真实生效，
+ *       以及参数集文件缺失时必须报显式错误（不能静默回退到内嵌，否则很难排查）。
+ */
 void TestDecoderCapabilities() {
     using namespace RoboGo::video;
     for (const auto codec : {VideoCodec::Hevc, VideoCodec::H264, VideoCodec::Jpeg}) {
@@ -215,6 +258,11 @@ void TestDecoderCapabilities() {
           "missing external param set file is an explicit error");
 }
 
+/**
+ * @brief 分片缓冲池的命中/未命中计数。
+ * @note 首帧必须发生未命中（新建固定块），后续帧应命中复用；两者同时断言，
+ *       才能证明“池确实在复用”而不是碰巧数字对得上。
+ */
 void TestPacketPoolCounters() {
     using RoboGo::video::VideoCounter;
     const std::uint64_t hits_before = Counter(VideoCounter::PoolHits);
@@ -233,6 +281,10 @@ void TestPacketPoolCounters() {
     Check(hits >= 2, "second frame reuses pooled blocks");
 }
 
+/**
+ * @brief 验证大分片（走独立分配路径）的重组内容与计数。
+ * @note 断言 LargePacketAllocations 至少增加 2 次：若被错误塞进固定块池，这里会失败。
+ */
 void TestLargeShardBuffer() {
     using RoboGo::video::VideoCounter;
     const std::uint64_t large_before = Counter(VideoCounter::LargePacketAllocations);
@@ -253,6 +305,11 @@ void TestLargeShardBuffer() {
     }
 }
 
+/**
+ * @brief 校验 libyuv 输出的 ABGR 在小端平台的内存字节序。
+ * @note 这条断言直接决定画面颜色：若内存序变成 BGRA，红色会显示成蓝色，
+ *       而 Vulkan 纹理格式一旦配错很难从现象反推原因，所以必须在这一层锁死。
+ */
 void TestLibyuvAbgrOrder() {
     // BT.601 limited-range 红色：Y=76, U=85, V=255。
     // I420ToABGR 在小端平台应按 R,G,B,A 写入内存，才能直接作为 Vulkan R8G8B8A8 纹理。
@@ -266,6 +323,11 @@ void TestLibyuvAbgrOrder() {
           "libyuv ABGR memory order is RGBA");
 }
 
+/**
+ * @brief 校验 UV 翻转工具的开关语义。
+ * @note 除首尾对调外，重点是“翻转两次等价于没翻”：I 键来回切换不能累积偏移，
+ *       否则反复按几次画面就会漂出可视区域。
+ */
 void TestVideoUvFlip() {
     using RoboGo::ui::FlipUv180;
 
@@ -296,6 +358,10 @@ void TestVideoUvFlip() {
 
 }  // namespace
 
+/**
+ * @brief 依次执行本文件全部用例。
+ * @return 0 表示无失败，1 表示至少一条断言失败（CTest 据此判定）。
+ */
 int main() {
     TestReassemblyCounters();
     TestWrappedFrameId();

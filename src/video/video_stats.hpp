@@ -34,7 +34,6 @@ private:
     std::array<Sample, kCapacity> samples_{};
     std::size_t size_ = 0;
     std::size_t next_ = 0;
-    TimePoint last_observe_{};
 };
 
 }  // namespace RoboGo::video

@@ -15,6 +15,7 @@
 #include "imgui_impl_vulkan.h"
 
 #include "platform/platform_backend.hpp"
+#include "platform/gpu_timestamp_pool.hpp"
 #include "platform/vulkan_texture.hpp"
 #include "app/imgui_setup.hpp"
 #include "logging/logging.hpp"
@@ -33,7 +34,7 @@ public:
 public:
     [[nodiscard]] const char *application_name() const;
 
-    bool Initialize();
+    bool Initialize(const app::PerformanceSettings &performance);
 
     void Shutdown();
 
@@ -45,7 +46,9 @@ public:
 
     void SetGameInputCapture(const bool enabled);
 
-    [[nodiscard]] bool UploadTexture(const RoboGo::app::TextureSlot slot, const RoboGo::app::VideoFrame &frame);
+    [[nodiscard]] PlatformBackend::VideoUploadResult UploadTexture(
+            const RoboGo::app::TextureSlot slot, const RoboGo::app::VideoFrame &frame,
+            double wait_timeout_ms);
 
     [[nodiscard]] bool UploadTexture(const RoboGo::app::TextureSlot slot, const RoboGo::resource::DecodedImage &image);
 
@@ -112,8 +115,12 @@ private:
     GLFWwindow *window_ = nullptr;
     // 交换链窗口数据，含表面、交换链、渲染通道与帧缓冲
     ImGui_ImplVulkanH_Window main_window_data_ = {};
-    // 交换链最小图像数，2 表示双缓冲
+    // 交换链最小图像数，默认 2；实际值由驱动和配置共同决定。
     uint32_t min_image_count_ = 2;
+    // 启动时固定的性能设置，供交换链重建和纹理管理器使用。
+    app::PerformanceSettings performance_settings_{};
+    // 可选 GPU timestamp 查询；默认不创建，不产生每帧查询/读回。
+    detail::GpuTimestampPool gpu_timestamps_;
     // 交换链需重建标志，窗口尺寸变化或呈现失败时置位
     bool swap_chain_rebuild_ = false;
     // 主显示器 DPI 内容缩放因子，用于窗口尺寸与字号缩放
