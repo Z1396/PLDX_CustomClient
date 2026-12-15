@@ -75,7 +75,7 @@ void HandleGlobalUnitStatus(State &state, std::string_view topic, const std::str
 
     // 【2027 规范】robot_health 顺序：己方 1,3,4,7 + 对方 1,3,4,7（每方 4 台；2 号是保留位）。
     // 本地血量数组（State::red_robots / blue_robots）共 9 格，布局固定为：
-    //   0=重装1 / 1=保留 / 2=步兵3 / 3=步兵4 / 4=废弃步兵5 / 5=空中6 / 6=哨兵7 / 7=飞镖8 / 8=雷达9。
+    //   0=重装1 / 1=保留 / 2=步兵3 / 3=步兵4 / 4=步兵5（雷达不上报） / 5=空中6 / 6=哨兵7 / 7=飞镖8 / 8=雷达9。
     // kRobotTypeToSlot[兵种编号] 给出该兵种落在哪一格；2 号保留位不在血量数组里，映射值为 -1（不能直接拿来下标）。
     // 旧协议是每方 5 台（1,2,3,4,7 → 槽位 0,1,2,3,6），这里按一半长度自适应兼容两种口径。
     // 用 kRobotTypeToSlot 把「兵种编号」翻到本地数组槽位，两种长度都能兼容。
@@ -134,7 +134,7 @@ void HandleGlobalUnitStatus(State &state, std::string_view topic, const std::str
             // 2027：1,3,4,7 -> 槽位 0,2,3,6
             index = client_indices_2027[i];
         } else if (half_robot_bullets_size == 6) {
-            // 1 2 3 4 6 7：第 5 项起是 6 号和 7 号，跳过本地 5 号（废弃步兵）槽位
+            // 1 2 3 4 6 7：第 5 项起是 6 号和 7 号，跳过本地 5 号（步兵，雷达不上报）槽位
             if (i >= 4) {
                 index = i + 1;
             }

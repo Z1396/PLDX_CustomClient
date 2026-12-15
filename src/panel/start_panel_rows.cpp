@@ -218,13 +218,12 @@ void ShowMarkerPanel(float panel_width) {
 
 /**
  * @brief 渲染性能选择面板（发射机构/底盘/哨兵的模式单选）。
- * @note 思路：英雄与普通机器人选项文案不同；任一选项改变即下发 RobotPerformanceSelectionCommand。
+ * @note 思路：2027 协议 2.2.23 的枚举统一引用 RobotStaticStatus（发射机构 1=冷却/2=爆发，底盘 1=血量/2=功率），
+ *       重装与步兵共用同一组选项，不再区分英雄近战/远程；任一选项改变即下发 RobotPerformanceSelectionCommand。
  */
 void ShowPerformancePanel(const State &state,
                           // 本面板被行布局工具分配的宽度
                           float panel_width,
-                          // 是否英雄（决定选项文案与取值）
-                          bool is_hero,
                           // 是否显示发射机构/底盘选项
                           bool show_robot_performance_options,
                           // 是否显示哨兵控制选项
@@ -245,25 +244,10 @@ void ShowPerformancePanel(const State &state,
     float offset_from_start_x2 = offset_from_start_x1 + 150 * ImGui::GetScale();
     // 显示机器人性能选项
     if (show_robot_performance_options) {
-        // 英雄：近战/远程优先
-        if (is_hero) {
-            // 英雄发射机构：3=近战优先 / 4=远程优先（按位或累积是否改变）
-            is_send |= ShowLabeledRadioPair("发射机构:", offset_from_start_x1, offset_from_start_x2, "近战优先##shooter3", 3, "远程优先##shooter4", 4, performance_panel_state.shooter);
-        // 普通战车：冷却/爆发优先
-        } else {
-            // 普通战车：1=冷却优先 / 2=爆发优先
-            is_send |= ShowLabeledRadioPair("发射机构:", offset_from_start_x1, offset_from_start_x2, "冷却优先##shooter1", 1, "爆发优先##shooter2", 2, performance_panel_state.shooter);
-        }
-
-        // 英雄底盘选项
-        if (is_hero) {
-            // 英雄底盘：3=近战优先 / 4=远程优先
-            is_send |= ShowLabeledRadioPair("底盘:", offset_from_start_x1, offset_from_start_x2, "近战优先##chassis3", 3, "远程优先##chassis4", 4, performance_panel_state.chassis);
-        // 普通战车底盘选项
-        } else {
-            // 普通战车底盘：1=血量优先 / 2=功率优先
-            is_send |= ShowLabeledRadioPair("底盘:", offset_from_start_x1, offset_from_start_x2, "血量优先##chassis1", 1, "功率优先##chassis2", 2, performance_panel_state.chassis);
-        }
+        // 发射机构：1=冷却优先 / 2=爆发优先（2027 重装与步兵一致）
+        is_send |= ShowLabeledRadioPair("发射机构:", offset_from_start_x1, offset_from_start_x2, "冷却优先##shooter1", 1, "爆发优先##shooter2", 2, performance_panel_state.shooter);
+        // 底盘：1=血量优先 / 2=功率优先
+        is_send |= ShowLabeledRadioPair("底盘:", offset_from_start_x1, offset_from_start_x2, "血量优先##chassis1", 1, "功率优先##chassis2", 2, performance_panel_state.chassis);
     }
 
     // 显示哨兵性能选项
@@ -322,8 +306,6 @@ void ShowMarkerPerformanceRow(const State &state, const StartPanelVisibility &vi
                  ShowPerformancePanel(state,
                                       // 分配到的面板宽度
                                       width,
-                                      // 是否英雄
-                                      visibility.is_hero,
                                       // 是否显示发射机构/底盘选项
                                       visibility.show_robot_performance_options,
                                       // 是否显示哨兵选项

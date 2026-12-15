@@ -1239,7 +1239,7 @@ def msg_map_click_info(click: dict) -> bytes:
 
 
 def msg_radar_info_to_client(sim: dict) -> bytes:
-    """@brief 2.2.19 雷达位置（触发式）：12 个嵌套 RadarSingleRobotInfo。
+    """@brief 2.2.19 雷达位置（触发式）：8 个嵌套 RadarSingleRobotInfo（对方 1/3/4/7 + 己方 1/3/4/7）。
 
     @param sim 全局模拟状态 dict，字段定义见 _new_sim()；类型注解 dict；用于 `for x, y, highlight in sim["radar"]:`
     @return bytes
@@ -1747,9 +1747,9 @@ def _new_sim(robot_id: int) -> dict:
         "last_map_click": {"is_send_all": 2, "robot_id": bytes([1, 3, 4, 7, 0, 0, 0]),
                            "mode": 1, "enemy_id": 0, "ascii": 0, "type": 1,
                            "map_x": 12.5, "map_y": 8.0},
-        # 12 槽位顺序：对方 1/2/3/4/6/7 + 己方 1/2/3/4/6/7；坐标单位是 dm（场地 280×150）。
-        "radar": [(246, 116, 0), (238, 132, 0), (214, 96, 0), (198, 110, 0), (206, 78, 0), (188, 100, 0),
-                  (34, 34, 0), (46, 58, 0), (62, 46, 0), (78, 72, 0), (52, 22, 0), (86, 40, 0)],
+        # 8 槽位顺序（2027 协议 2.2.19）：对方 1/3/4/7 + 己方 1/3/4/7；坐标单位是 dm（场地 280×150）。
+        "radar": [(246, 116, 0), (214, 96, 0), (198, 110, 0), (188, 100, 0),
+                  (34, 34, 0), (62, 46, 0), (78, 72, 0), (86, 40, 0)],
         "custom_byte_counter": 0,
         "performance": {"shooter": 1, "chassis": 1, "sentry_control": 0},
         "rune": {"status": 1, "arms": 0, "avg_rings": 0.0},

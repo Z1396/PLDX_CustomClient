@@ -24,7 +24,7 @@
 | 消息 | 官方频率 | 代码处理 |
 |---|---|---|
 | `KeyboardMouseControl` | 75Hz | 独立线程 14ms≈71Hz |
-| `CustomControl` | 75Hz（本队私有包按 10Hz 下发） | `custom_control_payload` 100ms 节流 |
+| `CustomControl` | 75Hz | 主线程刷新快照，键鼠上报线程同节拍 14ms≈71Hz 发布 |
 | `CustomByteBlock` | 50Hz | 已订阅并保存最近一帧；仅接收 ≤300B，超限包在 F3 标记「超限」且不覆盖有效值 |
 | `GameStatus` | 5Hz | 原样覆盖 |
 | `GlobalUnitStatus` 等 | 1Hz | 原样覆盖 |

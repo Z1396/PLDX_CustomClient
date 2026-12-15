@@ -25,8 +25,6 @@ inline constexpr size_t kCustomControlCounterCooldownOffset = kCustomControlAirS
 inline constexpr size_t kCustomControlDebugCounterOffset = kCustomControlCounterCooldownOffset + 1;
 // 整个自定义控制载荷的总字节数
 inline constexpr size_t kCustomControlPayloadSize = kCustomControlDebugCounterOffset + 1;
-// 本地发布间隔 100ms（10Hz）；协议上限是 75Hz（表 2-1），这里刻意留足余量
-inline constexpr auto kCustomControlPublishInterval = std::chrono::milliseconds(100);
 
 /**
  * @brief 按既定布局打包完整自定义控制载荷字节数组。参数 enemy_health：各敌方机器人血量(uint16 小端)；debug_counter：调试计数。
@@ -39,12 +37,3 @@ std::array<uint8_t, kCustomControlPayloadSize> BuildCustomControlPayload(
     std::span<const uint16_t, kCustomControlRobotCount> enemy_health,
     // 自增调试计数，用于排查丢包/乱序
     uint8_t debug_counter);
-
-/**
- * @brief 判断当前是否到达自定义控制载荷的发布时间。参数 last_publish_time：上次发布时刻(可空)；now：当前时刻。
- * @return 从未发布或距上次发布已满间隔则返回 true。
- */
-// 按值传入，空值表示从未发布
-bool IsCustomControlPublishDue(std::optional<std::chrono::steady_clock::time_point> last_publish_time,
-                               // 当前时刻，与上次发布时刻做差比较
-                               std::chrono::steady_clock::time_point now);

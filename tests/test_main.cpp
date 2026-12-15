@@ -7,7 +7,6 @@
 namespace robo_test {
 
 void TestPayloadLayout();
-void TestPublishThrottle();
 void TestEventText();
 void TestToastLevels();
 void TestRobotIdMapping();
@@ -30,7 +29,6 @@ void TestPublishCommandGate();
  */
 int main() {
     robo_test::TestPayloadLayout();
-    robo_test::TestPublishThrottle();
     robo_test::TestEventText();
     robo_test::TestToastLevels();
     robo_test::TestRobotIdMapping();

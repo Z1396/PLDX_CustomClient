@@ -1,8 +1,7 @@
-// test_ui_text.cpp：载荷布局、发布节流、事件文案与整数解析的纯逻辑回归。
+// test_ui_text.cpp：载荷布局、事件文案与整数解析的纯逻辑回归。
 //
 // 断言与计数见 test_support.hpp；由 test_main.cpp 统一调度。
 #include <cstdio>
-#include <optional>
 #include <string>
 #include <array>
 #include <cstdint>
@@ -62,24 +61,7 @@ void TestPayloadLayout() {
 }
 
 /**
- * @brief 用例 2：验证 CustomControl 100ms 发布节流的四个边界。
- * @note 边界：从未发布(nullopt) / 99ms / 100ms / 150ms，期望依次为 发 / 不发 / 发 / 发。
- * @note 用 steady_clock::time_point{} + seconds(1000) 构造固定时刻，不读真实时钟，
- *       因此结果与机器负载、运行时长无关，测试完全确定。
- * @note 被测函数 IsCustomControlPublishDue()，对应客户端 10Hz 的上报节流。
- */
-void TestPublishThrottle() {
-    using namespace std::chrono;
-    const steady_clock::time_point t0 = steady_clock::time_point{} + seconds(1000);
-
-    Check(IsCustomControlPublishDue(std::nullopt, t0), "never published -> due");
-    Check(!IsCustomControlPublishDue(t0, t0 + milliseconds(99)), "99ms -> not due");
-    Check(IsCustomControlPublishDue(t0, t0 + milliseconds(100)), "100ms -> due");
-    Check(IsCustomControlPublishDue(t0, t0 + milliseconds(150)), "150ms -> due");
-}
-
-/**
- * @brief 用例 3：校验 Event → 中文文案的映射与未知事件兜底。
+ * @brief 用例 2：校验 Event → 中文文案的映射与未知事件兜底。
  * @note 覆盖 event_id 1(击杀) / 2(前哨站摧毁，红蓝两分支) / 5(阵地控制) /
  *       9(飞镖命中) / 15(装配成功与战亡两种参数)。
  * @note 关键兜底：未识别 ID 必须输出「未知事件: ID=99, 参数=xyz」，保留原始
@@ -90,7 +72,7 @@ void TestEventText() {
     Event event;
 
     event.set_event_id(1);
-    // 协议原文举例：「1,101 表示蓝方英雄击毁红方英雄」——参数 1 是被击杀者，参数 2 是击杀者。
+    // 协议原文举例：「1,101 表示蓝方重装击毁红方重装」——参数 1 是被击杀者，参数 2 是击杀者。
     event.set_param("1,101");
     CheckStr(RoboGo::mqtt::FormatEventText(event), "蓝1 × 红1", "event 1 kill text");
 

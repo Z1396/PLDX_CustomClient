@@ -9,8 +9,9 @@
 
 // MqttClient：发布 CustomControl 话题
 #include "io/mqtt_client.hpp"
-// State：读取全局单位状态与节流时间戳
+// State：读取全局单位状态
 #include "main_window.hpp"
-// 在到达发布周期时构造并下发 CustomControl；未到周期或数据不足时静默返回。
-// 由主循环每帧调用，函数内部自行节流（默认 100ms）。
-void PublishCustomControlIfDue(State &state, RoboGo::io::MqttClient &mqtt_client);
+// 主线程每帧调用：把最新敌情打包成待发快照，不直接发布。
+void RefreshCustomControlPayload(State &state);
+// 键鼠上报线程按 ~71Hz 调用：发布最新快照；尚无快照时返回 false。
+bool PublishCustomControlFrame(RoboGo::io::MqttClient &mqtt_client);

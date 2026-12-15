@@ -1,4 +1,5 @@
-// 自定义控制载荷实现：将敌情打包成固定布局二进制载荷，同时控制MQTT上报发布节奏
+// 自定义控制载荷实现：把敌情打包成固定布局二进制载荷。
+// 发布节奏不在这里控制：载荷由主线程刷新成快照，键鼠上报线程按 ~71Hz 取走发送。
 // [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include <google/protobuf/message.h>
 #include <messages.pb.h>
@@ -47,24 +48,3 @@ std::array<uint8_t, kCustomControlPayloadSize> BuildCustomControlPayload(
     // 返回组装完成的定长字节载荷
     return data;
 }
-
-/**
- * @brief 判断这一时刻该不该下发 CustomControl 载荷（10Hz 节流）。
- * @param last_publish_time 上次发布时刻，nullopt 表示从未发布。
- * @param now 当前 steady_clock 时刻，不受系统时间回拨影响。
- * @return true 表示应当立即发布；false 表示本轮跳过。
- * @note 间隔取 kCustomControlPublishInterval = 100ms（10Hz），常量见 custom_control_payload.hpp:18；
- *       旧注释曾误写「比如 200ms」，此处按常量更正。
- * @note 由 PublishCustomControlIfDue() 每帧调用；只有序列化成功才更新时间戳，
- *       因此失败时下一帧会重试，不会永久卡住。
- */
-// 上次发布时刻，空=从未发布
-bool IsCustomControlPublishDue(std::optional<std::chrono::steady_clock::time_point> last_publish_time,
-                              // 当前时刻
-                              std::chrono::steady_clock::time_point now) {
-    // last_publish_time无值 = 从未发布，允许发；否则判断间隔是否达标
-    // 短路或：首次立即发，之后按间隔节流
-    return !last_publish_time.has_value() || now - *last_publish_time >= kCustomControlPublishInterval;
-}
-
-

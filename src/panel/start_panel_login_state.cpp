@@ -320,16 +320,37 @@ PerformancePanelState &GetPerformancePanelState(const State &state) {
  * @note 思路：先把 ignore_remote_sync_until 设为当前+5s，再把本地发射机构/底盘/哨兵选项下发到 "RobotPerformanceSelectionCommand"。
  */
 void SendPerformanceSelection(PerformancePanelState &performance_state) {
-    // 先标记一段"忽略远端同步"窗口，避免下发后立刻被旧的远端同步覆盖本地选择。
-    performance_state.ignore_remote_sync_until = std::chrono::steady_clock::now() + kPerformanceSelectionRemoteSyncIgnoreDuration;
     // 构造性能选择指令
     RobotPerformanceSelectionCommand performance_command;
-    // 填入发射机构选项
-    performance_command.set_shooter(performance_state.shooter);
-    // 填入底盘选项
-    performance_command.set_chassis(performance_state.chassis);
-    // 填入哨兵选项
-    performance_command.set_sentry_control(performance_state.sentry_control);
+    // 是否有至少一个合法字段需要下发
+    bool has_field = false;
+    // 2027 协议 2.2.23 只定义 1/2 两档：旧赛季的 3/4（近战/远程优先）不再下发
+    if (performance_state.shooter == 1 || performance_state.shooter == 2) {
+        // 填入发射机构选项
+        performance_command.set_shooter(performance_state.shooter);
+        has_field = true;
+    }
+    // 底盘同样只有 1=血量优先 / 2=功率优先
+    if (performance_state.chassis == 1 || performance_state.chassis == 2) {
+        // 填入底盘选项
+        performance_command.set_chassis(performance_state.chassis);
+        has_field = true;
+    }
+    // 哨兵控制方式：0=自动 / 1=半自动
+    if (performance_state.sentry_control == 0 || performance_state.sentry_control == 1) {
+        // 填入哨兵选项
+        performance_command.set_sentry_control(performance_state.sentry_control);
+        has_field = true;
+    }
+    // 没有合法字段（例如远端同步了旧枚举或尚未选择）就不发，避免把越界值送给服务器
+    if (!has_field) {
+        SPDLOG_DEBUG("性能选择没有合法字段，跳过下发 shooter={} chassis={} sentry={}",
+                     performance_state.shooter, performance_state.chassis,
+                     performance_state.sentry_control);
+        return;
+    }
+    // 先标记一段"忽略远端同步"窗口，避免下发后立刻被旧的远端同步覆盖本地选择。
+    performance_state.ignore_remote_sync_until = std::chrono::steady_clock::now() + kPerformanceSelectionRemoteSyncIgnoreDuration;
     // 发布（不进入比赛）
     RoboGo::io::CommandActions::Default().Performance(performance_command);
 }

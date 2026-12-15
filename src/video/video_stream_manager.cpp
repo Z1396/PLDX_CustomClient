@@ -121,15 +121,16 @@ void VideoStreamManager::HandleCompleteFrame(const std::vector<uint8_t> &frame,
     video_decoder.ObserveInBandParameterSets(frame);
     const bool random_access = IsRandomAccessPoint(frame, active);
     if (!stream_ready) {
-        // 晚启动且无码流内参数时，内嵌/外部 extradata 允许从首个 AU 起解；
-        // 没有参数集兜底则严格等待 VPS/SPS/PPS/IDR，避免无效参考链。
-        const bool has_hevc_fallback = active == VideoCodec::Hevc &&
-                                       video_decoder.has_hevc_fallback();
-        if (!random_access && !has_hevc_fallback) {
+        // 晚启动时首个 AU 往往不是随机访问点（IDR/CRA）：即使有内嵌/外部参数集兜底，
+        // 参考链也是断的，硬件解码会先输出若干垃圾帧（表现为启动瞬间整屏绿色）。
+        // 因此统一等到第一个随机访问点再开始解码，宁可晚一个 GOP，也不显示错帧。
+        if (!random_access) {
             perf::AddVideoCounter(VideoCounter::KeyframeWaits);
             video_decoder.SetWaitingKeyframe(true);
             return;
         }
+        const bool has_hevc_fallback = active == VideoCodec::Hevc &&
+                                       video_decoder.has_hevc_fallback();
         stream_ready = true;
         video_decoder.SetWaitingKeyframe(false);
         SPDLOG_INFO("视频流已就绪 codec={} frame_bytes={} random_access={} fallback_extradata={}",

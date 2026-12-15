@@ -129,6 +129,10 @@ private:
     std::unique_ptr<RoboGo::platform::detail::VulkanTextureManager> textures_;
     // 后端已完成 Vulkan/ImGui 初始化并可销毁资源的标志
     bool initialized_ = false;
+    // X11 下延迟到首帧提交后再映射窗口，避免启动瞬间露出未初始化的黑/绿交换链内容。
+    bool defer_show_until_first_frame_ = false;
+    // 窗口是否已由首帧逻辑映射出来（仅 defer_show_until_first_frame_ 为真时使用）。
+    bool window_revealed_ = false;
     // 游戏输入捕获状态，启用时窗口独占键鼠输入
     bool game_input_captured_ = false;
 };

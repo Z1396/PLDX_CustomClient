@@ -56,6 +56,13 @@ namespace RoboGo::platform {
         }
 
         // 告知 GLFW 不使用 OpenGL（由 Vulkan 自行管理图形 API），并按主显示器缩放创建窗口尺寸。
+        // 启动闪屏治理：X11 下先隐藏窗口，等首帧真正提交后再映射，避免启动瞬间闪出
+        // 未初始化交换链的黑屏/亮绿色；Wayland 必须先有 xdg toplevel 才能建交换链，保持原行为。
+        defer_show_until_first_frame_ = glfwGetPlatform() == GLFW_PLATFORM_X11;
+        if (defer_show_until_first_frame_) {
+            // 创建后不立即映射到屏幕
+            glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+        }
         // 告知 GLFW 不使用 OpenGL，图形 API 由 Vulkan 自行管理
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
         // 取主显示器内容缩放，用于窗口与字号

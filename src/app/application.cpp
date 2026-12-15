@@ -330,8 +330,8 @@ int RunApplication(platform::PlatformBackend &platform_backend, const LaunchOpti
             background_services.ProcessMessages(state);
             // 按时间推进界面/业务状态（计时器衰减、提示过期等）。
             UpdateState(state);
-            // 到点则上报自定义控制：内部按 100ms 节流，避免每帧刷包。
-            PublishCustomControlIfDue(state, background_services.mqtt_client());
+            // 刷新 CustomControl 待发快照；实际发送由键鼠上报线程按 ~71Hz 完成。
+            RefreshCustomControlPayload(state);
             // 准备本帧：按需重建交换链；窗口最小化时返回 false，跳过渲染但仍继续主循环。
             if (!platform_backend.BeginFrame()) {
                 // 跳过本帧渲染，下一轮继续

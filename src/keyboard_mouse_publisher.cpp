@@ -11,6 +11,8 @@
 #include "keyboard_mouse_state_internal.hpp"
 // 统一校验/发布出口，禁止绕过协议约束
 #include "io/command_sender.hpp"
+// CustomControl 快照发布（与键鼠共用同一 71Hz 节拍）
+#include "app/custom_control_publisher.hpp"
 
 namespace keyboard_mouse_detail = RoboGo::keyboard_mouse_detail;
 
@@ -204,6 +206,9 @@ static void KeyboardMousePublishLoop() {
         }  // 结束落后重对齐判断
         // 打包并发送一帧
         PublishKeyboardMouseOnce();
+        // 同一节拍顺带下发 CustomControl（协议上限 75Hz，本线程 ~71Hz）；
+        // 载荷由主线程每帧刷新，尚未就绪时内部直接跳过。
+        PublishCustomControlFrame(*g_state.publisher_client);
     }  // 结束主循环
 }
 

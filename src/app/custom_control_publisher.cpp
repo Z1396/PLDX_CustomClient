@@ -2,6 +2,10 @@
 //
 // 这 13 字节是客户端与机器人电控之间的私有约定：5 个 uint16 小端血量槽 + 2 字节保留 + 1 字节调试计数。
 // 任何格式改动都必须与电控同步，否则机器人端会读错位。
+//
+// 线程模型：主线程每帧把最新敌情打包进快照（RefreshCustomControlPayload），
+// 键鼠上报线程按 ~71Hz（协议上限 75Hz）取走快照并发布（PublishCustomControlFrame），
+// 下行频率因此不再被 60Hz 渲染节拍限制。
 // [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include <google/protobuf/message.h>
 #include <messages.pb.h>
@@ -12,25 +16,33 @@
 // 统一校验/发布出口，禁止绕过协议约束
 #include "io/command_sender.hpp"
 #include "logging/logging.hpp"
+
+#include <mutex>
+
+namespace {
+
+// 待发快照：主线程写、键鼠上报线程读，13 字节拷贝加互斥量即可。
+struct CustomControlSnapshot {
+    std::mutex mutex;
+    std::array<uint8_t, kCustomControlPayloadSize> data{};
+    uint8_t counter = 0;
+    bool valid = false;
+};
+
+CustomControlSnapshot g_snapshot;
+
+}  // namespace
+
 /**
- * @brief 按需下发 CustomControl 自定义控制包（敌方血量透传包）
- * @param state 全局状态容器，保存战场状态、上一次发包时间、机器人静态信息等
- * @param mqtt_client MQTT客户端，用于把序列化后的protobuf消息发布到 "CustomControl" topic
- * @note 下发频率受 IsCustomControlPublishDue 控制（不是无脑每帧发，做节流控频）
+ * @brief 按需刷新 CustomControl 待发快照（敌方血量透传包）
+ * @param state 全局状态容器，保存战场状态、机器人静态信息等
+ * @note 只打包不发送；发送由键鼠上报线程按 ~71Hz 调用 PublishCustomControlFrame 完成
  * @note 依赖全局战场状态 global_unit_status（protobuf消息，里面repeated robot_health是机器人血量数组）
- * @note 2027协议：每方4台机器人 [1重装,3步兵,4步兵,7哨兵]；旧协议：每方5台（含2工程）
- * @note 下发包内包含一个自增uint8计数器，下位机用来判断包是否新鲜、丢包、时序错乱
+ * @note 2027协议：每方4台机器人 [1重装,3步兵,4步兵,7哨兵]；旧协议：每方5台（2 号为保留位）
+ * @note 包内包含一个自增uint8计数器，下位机用来判断包是否新鲜、丢包、时序错乱
  */
-void PublishCustomControlIfDue(State &state, RoboGo::io::MqttClient &mqtt_client) {
-    // 获取当前稳态时钟时间（steady_clock 不受系统时间回拨影响，适合做间隔计时）
-    const auto now = std::chrono::steady_clock::now();
-
-    // 判断是否到了该发包的时间；未到时间直接return，节流，避免高频刷屏发包
-    if (!IsCustomControlPublishDue(state.last_custom_control_publish_time, now)) {
-        return;
-    }
-
-    // 前置校验：缺少【机器人静态信息】或者【全局战场状态】，没有敌方血量数据源，直接跳过本次下发
+void RefreshCustomControlPayload(State &state) {
+    // 前置校验：缺少【机器人静态信息】或者【全局战场状态】，没有敌方血量数据源，直接跳过本次刷新
     // 这两个快照必须同时就绪，否则无法正确解析、映射敌方血量
     if (!state.robot_static_status.has_value() || !state.global_unit_status.has_value()) {
         return;
@@ -46,7 +58,6 @@ void PublishCustomControlIfDue(State &state, RoboGo::io::MqttClient &mqtt_client
     // 1. 每方至少4个数据（2027标准最低要求）
     // 2. 总长度必须等于两半之和（防止奇数长度畸形包）
     if (half_robot_health_size < 4 || robot_health_size < half_robot_health_size * 2) {
-        // 数据残缺，直接放弃本次下发，防止数组越界
         return;
     }
 
@@ -73,7 +84,7 @@ void PublishCustomControlIfDue(State &state, RoboGo::io::MqttClient &mqtt_client
             // 映射到输出数组对应的槽位
             enemy_health[kEnemySlotFromIndex[k]] = hp;
         }
-        // 工程槽位在2027协议里已经不存在，该槽位保留，固定填0，等待下位机确认定义
+        // 2 号是协议保留位，该槽位固定填0
         enemy_health[1] = 0;
     } else if (robot_health_size >= half_robot_health_size + static_cast<int>(kCustomControlRobotCount)) {
         // ====================== 旧协议容错分支 ======================
@@ -85,32 +96,22 @@ void PublishCustomControlIfDue(State &state, RoboGo::io::MqttClient &mqtt_client
             enemy_health[k] = hp;
         }
     } else {
-        // 既不是2027的4台模式，长度又不够旧协议5台，协议版本无法识别，放弃下发
+        // 既不是2027的4台模式，长度又不够旧协议5台，协议版本无法识别，放弃刷新
         return;
     }
 
-    // 自增包计数器，uint8_t，溢出自动回绕 255→0
-    // 下位机使用这个计数器判断包是否连续、是否新鲜、是否丢包
-    static uint8_t debug_increment_counter = 0;
-    const uint8_t current_debug_counter = debug_increment_counter;
-    debug_increment_counter = static_cast<uint8_t>(debug_increment_counter + 1);
-
-    // 组装原始二进制载荷（敌方血量数组 + 计数器 + 保留位等）
-    const auto data = BuildCustomControlPayload(enemy_health, current_debug_counter);
-    // 填充protobuf消息，把原始二进制载荷塞进data字段
-    CustomControl custom_control;
-    custom_control.set_data(std::string(data.begin(), data.end()));
-
-    // 走统一发布出口：10Hz 高频路径不逐包打 INFO，避免日志洪水。
-    if (RoboGo::io::PublishCommand(mqtt_client, "CustomControl", custom_control, false)) {
-        // 更新发包时间戳，作为下一次节流判断的基准
-        state.last_custom_control_publish_time = now;
+    // 组装原始二进制载荷（敌方血量数组 + 计数器占位 0 + 保留位等）；计数器由发送侧逐包递增
+    const auto data = BuildCustomControlPayload(enemy_health, 0);
+    // 写入快照供上报线程取用
+    {
+        std::lock_guard lock(g_snapshot.mutex);
+        g_snapshot.data = data;
+        g_snapshot.valid = true;
     }
-    // 校验/序列化失败：不更新时间戳，下一轮到时间会重试发包
 
     // ====================== 日志防抖逻辑（重点，避免日志洪水） ======================
     // 需求：只有载荷【业务内容真正变化】才打印INFO日志；
-    // 注意：计数器每包都会+1，属于变化但是无业务意义，对比的时候跳过计数器偏移位置
+    // 注意：计数器由发送侧填写，不属于业务内容，对比时跳过该偏移
     // 静态变量，保存上一次打印的载荷
     static std::vector<uint8_t> last_logged_payload;
     // 连续无变化跳过的包计数
@@ -134,9 +135,9 @@ void PublishCustomControlIfDue(State &state, RoboGo::io::MqttClient &mqtt_client
 
     if (payload_changed) {
         // 业务数据发生变化：打印日志，更新缓存，清零跳过计数
-        SPDLOG_INFO("CustomControl 已发出: 重装={} 保留={} 步兵3={} 步兵4={} 哨兵={} 计数器={} 省略={}",
+        SPDLOG_INFO("CustomControl 载荷更新: 重装={} 保留={} 步兵3={} 步兵4={} 哨兵={} 省略={}",
                     enemy_health[0], enemy_health[1], enemy_health[2], enemy_health[3], enemy_health[4],
-                    data[kCustomControlDebugCounterOffset], unchanged_skips);
+                    unchanged_skips);
         last_logged_payload.assign(data.begin(), data.end());
         unchanged_skips = 0;
     } else {
@@ -145,3 +146,29 @@ void PublishCustomControlIfDue(State &state, RoboGo::io::MqttClient &mqtt_client
     }
 }
 
+/**
+ * @brief 发布一帧 CustomControl（键鼠上报线程调用，~71Hz）
+ * @param mqtt_client MQTT客户端，用于把序列化后的protobuf消息发布到 "CustomControl" topic
+ * @return true=已交给 MQTT 异步发布；false=尚无有效快照或发布失败
+ * @note 计数字节在这里逐包自增，机器人端据此判断丢包/时序
+ */
+bool PublishCustomControlFrame(RoboGo::io::MqttClient &mqtt_client) {
+    // 取快照并递增计数器；整个临界区只有一次 13 字节拷贝
+    std::array<uint8_t, kCustomControlPayloadSize> data{};
+    {
+        std::lock_guard lock(g_snapshot.mutex);
+        if (!g_snapshot.valid) {
+            return false;
+        }
+        g_snapshot.counter = static_cast<uint8_t>(g_snapshot.counter + 1);
+        g_snapshot.data[kCustomControlDebugCounterOffset] = g_snapshot.counter;
+        data = g_snapshot.data;
+    }
+
+    // 填充protobuf消息，把原始二进制载荷塞进data字段
+    CustomControl custom_control;
+    custom_control.set_data(std::string(data.begin(), data.end()));
+
+    // 走统一发布出口：71Hz 高频路径不逐包打 INFO，避免日志洪水
+    return RoboGo::io::PublishCommand(mqtt_client, "CustomControl", custom_control, false);
+}

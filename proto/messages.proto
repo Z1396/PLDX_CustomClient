@@ -51,7 +51,7 @@ message CustomControl {
 // 用途: 地图点击标记指令 (频率: 触发式发送)
 message MapClickCmd {
   optional uint32 is_send_all = 1; // 发送范围 (0=指定客户端,1=除哨兵,2=包含哨兵)
-  optional bytes  robot_id    = 2; // 目标机器人 ID 列表（固定 7 字节，如发送给己方英雄和工程机器人，红方需要填入 1，2；蓝方需要填入 101，102，后续填 0）
+  optional bytes  robot_id    = 2; // 目标机器人 ID 列表（固定 7 字节，如发送给己方重装和哨兵，红方填入 1、7；蓝方填入 101、107，后续填 0）
   optional uint32 mode        = 3; // 标记类型（1=攻击,2=防御,3=警戒,4=自定义）
   optional uint32 enemy_id    = 4; // 标定的对方 ID
   optional uint32 ascii       = 5; // 自定义图标 ASCII 码（仅在标记类型为 4：自定义时有效。仅允许发送官方选手端可接受的字母，范围为从（含）“C”到“L”，“N”，“O”，“Q”到“Z”）
@@ -61,7 +61,7 @@ message MapClickCmd {
 }
 
 // 2.2.21 AssemblyCommand
-// 用途: 工程装配指令 (频率: 触发式发送，发送频率最高为 10Hz)
+// 用途: 重装装配指令 (频率: 触发式发送，发送频率最高为 10Hz)
 message AssemblyCommand {
   optional uint32 operation  = 1; // 装配操作类型（0=开始兑换，1=确认装配，2=取消装配）
   optional uint32 difficulty = 2; // 选中的装配难度
@@ -70,16 +70,12 @@ message AssemblyCommand {
 // 2.2.23 RobotPerformanceSelectionCommand
 // 用途: 地面机器人选择性能体系或控制方式 (频率: 触发式发送，发送频率最高为 10Hz)
 message RobotPerformanceSelectionCommand {
-  // shooter 枚举值：
+  // shooter 枚举值（与 RobotStaticStatus 一致）：
   // 1: 冷却优先
   // 2: 爆发优先
-  // 3: 英雄近战优先
-  // 4: 英雄远程优先
   // chassis 枚举值：
   // 1: 血量优先
   // 2: 功率优先
-  // 3: 英雄近战优先
-  // 4: 英雄远程优先
   // sentry_control 枚举值：
   // 0: 哨兵自动控制
   // 1: 哨兵半自动控制
@@ -209,16 +205,20 @@ message GlobalUnitStatus {
 message GlobalLogisticsStatus {
   optional uint32 remaining_economy      = 1; // 己方当前经济
   optional uint64 total_economy_obtained = 2; // 己方累计总经济
-  optional uint32 tech_level             = 3; // 己方科技等级（工程机器人曾装配最高难度）
+  optional uint32 tech_level             = 3; // 己方科技等级（重装机器人已成功装配的最高难度）
   optional uint32 encryption_level       = 4; // 己方加密等级（雷达解析信息波机制）
 }
 
 // 2.2.6 GlobalSpecialMechanism
 // 用途: 同步正在生效的全局特殊机制 (频率: 1Hz)
 message GlobalSpecialMechanism {
-    // mechanism_id 枚举值：
-    // 1: 己方堡垒被对方占领计时
-    // 2: 对方堡垒被己方占领计时
+    // mechanism_id 枚举值（2027 协议 2.2.6）：
+    // 1: 己方堡垒被对方激活计时
+    // 2: 对方堡垒被己方激活计时
+    // 3: R 前哨阵地激活计时（符号表示方向，<0 对方推进，>0 己方推进，0 无变化）
+    // 4: B 前哨阵地激活计时
+    // 5: R 基地阵地激活计时
+    // 6: B 基地阵地激活计时
   repeated uint32 mechanism_id       = 1; // 正在生效的机制 ID 列表
   repeated int32  mechanism_time_sec = 2; // 对应的时间参数（秒）
 }
@@ -339,7 +339,7 @@ message RobotPosition {
   optional float  y        = 2; // 世界坐标 Y 轴
   optional float  z        = 3; // 世界坐标 Z 轴
   optional float  yaw      = 4; // 本机器人测速模块的朝向，单位：度，正北为 0 度
-  optional uint32 robot_id = 5; // 接受到的坐标归属机器人，6/106 为空中机器人，7/107 为哨兵机器人（仅云台手客户端生效）
+  optional uint32 robot_id = 5; // 接收到的坐标归属机器人，7/107 为哨兵机器人（仅指挥手客户端生效；2027 无 6/106 空中系统坐标）
 }
 
 // 2.2.14 Buff
@@ -390,7 +390,7 @@ message RobotPathPlanInfo {
 // 用途: 地图点击标记信息同步 (频率: 触发式发送)
 message MapClickInfo {
   optional uint32 is_send_all = 1; // 发送范围 (0=指定客户端,1=除哨兵,2=包含哨兵)
-  optional bytes  robot_id    = 2; // 目标机器人 ID 列表（固定 7 字节，如发送给己方英雄和工程机器人，红方需要填入 1，2；蓝方需要填入 101，102，后续填 0）
+  optional bytes  robot_id    = 2; // 目标机器人 ID 列表（固定 7 字节，如发送给己方重装和哨兵，红方填入 1、7；蓝方填入 101、107，后续填 0）
   optional uint32 mode        = 3; // 标记类型（1=攻击,2=防御,3=警戒,4=自定义）
   optional uint32 enemy_id    = 4; // 标定的对方 ID
   optional uint32 ascii       = 5; // 自定义图标 ASCII 码（仅在标记类型为 4：自定义时有效。仅允许发送官方选手端可接受的字母，范围为从（含）“C”到“L”，“N”，“O”，“Q”到“Z”）
@@ -432,7 +432,7 @@ message TechCoreMotionStateSync {
 }
 
 // 2.2.24 RobotPerformanceSelectionSync
-// 用途: 步兵/英雄性能体系状态同步 (频率: 1Hz)
+// 用途: 步兵/重装性能体系状态同步 (频率: 1Hz)
 message RobotPerformanceSelectionSync {
   optional uint32 shooter        = 1; // 发射机构性能体系
   optional uint32 chassis        = 2; // 底盘性能体系

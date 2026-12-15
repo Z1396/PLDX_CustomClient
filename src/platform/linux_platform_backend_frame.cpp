@@ -29,6 +29,14 @@ namespace RoboGo::platform {
         FrameRender(draw_data);
         // 将完成的帧呈现到屏幕
         FramePresent();
+        // 首帧已经提交：X11 下此刻才把窗口映射出来，用户第一眼看到的就是完整界面。
+        // 即使本次呈现因尺寸/驱动原因被跳过也照常显示，避免窗口永远不出现。
+        if (defer_show_until_first_frame_ && !window_revealed_ && window_ != nullptr) {
+            // 映射窗口（创建时用了 GLFW_VISIBLE=FALSE）
+            glfwShowWindow(window_);
+            // 标记已显示，后续帧不再重复调用
+            window_revealed_ = true;
+        }
         if (gpu_timestamps_.enabled()) {
             gpu_timestamps_.Poll(device_);
             gpu_timestamps_.AdvanceFrame();
