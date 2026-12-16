@@ -1,7 +1,9 @@
 // match_snapshot.hpp：裁判系统下行的比赛快照（只读数据源）。
-//
 // 从原 State 中拆出：所有协议消息快照、由快照派生的本地展示数据、数据时效表。
 // 规则/UI/指令模块可以只依赖本头，不必再依赖日志、Toast 等纯界面状态。
+// 线程与不变量：快照本身不做内部同步，约定由主线程消息处理与 UI 读写；optional 表示本运行期是否收到过对应消息。
+// 时效字段 timed 独立记录各 topic 的更新时间、来源和 Lost 状态，不改变协议快照字段的内容。
+
 #pragma once
 
 #include <pch.hpp>
@@ -109,6 +111,7 @@ struct MatchSnapshot {
 
     // 双方 9 台机器人的血量/弹量快照，索引与协议兵种顺序一致。
     RobotStatus red_robots[9];
+    // 蓝方 9 个兵种槽位的血量/弹量；具体哪些下标有效由 robot_registry 的映射表决定。
     RobotStatus blue_robots[9];
 
     // 下行 topic 的时效表：解析成功后自动刷新；断链时标记 Lost。

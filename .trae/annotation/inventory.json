@@ -1,0 +1,1541 @@
+{
+  "root": "/root/ACE_RM26_CustomClient",
+  "baseline": "/tmp/robogo-annotation-baseline",
+  "file_count": 219,
+  "line_count": 42768,
+  "files": [
+    {
+      "path": "CMakeLists.txt",
+      "priority": "P4",
+      "lines": 611,
+      "sha256": "647b12747c4fc08d0c76b45aa180da19e2e2cfb7d94a0f318c7a765c5ae819cd",
+      "status": "baseline"
+    },
+    {
+      "path": "CMakePresets.json",
+      "priority": "P4",
+      "lines": 66,
+      "sha256": "b22b9e5a26f334f23f6b7daf4236bae342ab05c9a71bbe916cef738de32d27e8",
+      "status": "baseline"
+    },
+    {
+      "path": "build.py",
+      "priority": "P4",
+      "lines": 313,
+      "sha256": "cd198f219a120fbd33680946faf23270b4bd83131627f1e23c9065e181e26e2b",
+      "status": "baseline"
+    },
+    {
+      "path": "include/pch.hpp",
+      "priority": "P4",
+      "lines": 65,
+      "sha256": "46df1c5674a8b164e4f9239b8b91f096f5eb6e886b3a0cf1975d41b90d852d83",
+      "status": "baseline"
+    },
+    {
+      "path": "proto/messages.proto",
+      "priority": "P4",
+      "lines": 478,
+      "sha256": "397111f216bb87fc5d653589dc3c6daab715b656d7f90bd3c4c2a80ff7a018fd",
+      "status": "baseline"
+    },
+    {
+      "path": "sdk/CMakeLists.txt",
+      "priority": "P3",
+      "lines": 201,
+      "sha256": "eec442102a33194c6d5525c11d94919f26fa24395892774cd97542c2fa2e9e3f",
+      "status": "baseline"
+    },
+    {
+      "path": "sdk/examples/api_demo.cpp",
+      "priority": "P3",
+      "lines": 68,
+      "sha256": "d3a4780904cebf8defade0e5acde5ec50f9be20bddfa85cba047c2f2cb01e48d",
+      "status": "baseline"
+    },
+    {
+      "path": "sdk/include/rm2027_sdk/client.hpp",
+      "priority": "P3",
+      "lines": 85,
+      "sha256": "48be7595689ed9aa46bfa04a30ffaa5929973e4d8aa8c6247b14cab0b4fc6a74",
+      "status": "baseline"
+    },
+    {
+      "path": "sdk/include/rm2027_sdk/messages.hpp",
+      "priority": "P3",
+      "lines": 270,
+      "sha256": "ac8d25b55217b4a571daf7c1bdb2e3c4280367253bb31b8a6cb9a83c9775d806",
+      "status": "baseline"
+    },
+    {
+      "path": "sdk/include/rm2027_sdk/rm2027_c.h",
+      "priority": "P3",
+      "lines": 123,
+      "sha256": "3e50664497e637e49c37f708e69162e29911cf6716604b48c8766310fcc4ca08",
+      "status": "baseline"
+    },
+    {
+      "path": "sdk/include/rm2027_sdk/video_receiver.hpp",
+      "priority": "P3",
+      "lines": 73,
+      "sha256": "b402fb2dbc61ac67c8f73c01c5c49c39262d03c1df2ac5826205e5fa6ad27d3e",
+      "status": "baseline"
+    },
+    {
+      "path": "sdk/python/rm2027_sdk.py",
+      "priority": "P3",
+      "lines": 425,
+      "sha256": "21a6dbd34cd27680b23faeed3d5dc9c3d47be029cae4125e100775a07ad8f76c",
+      "status": "baseline"
+    },
+    {
+      "path": "sdk/src/client.cpp",
+      "priority": "P3",
+      "lines": 529,
+      "sha256": "e2635c01208b2bf821328f181d8081f9e738d39b745a10708f44d2b6f1364e3b",
+      "status": "baseline"
+    },
+    {
+      "path": "sdk/src/message_codec.cpp",
+      "priority": "P3",
+      "lines": 189,
+      "sha256": "689634c6deca0dc8c8df5cc9c700aa5f620f514ff9ce47042f07a36d4a8f3c3b",
+      "status": "baseline"
+    },
+    {
+      "path": "sdk/src/message_codec.hpp",
+      "priority": "P3",
+      "lines": 29,
+      "sha256": "92546ad387da0f68d95dd003b9b2cd0c8b618294ed83d998d8eac42d589669d1",
+      "status": "baseline"
+    },
+    {
+      "path": "sdk/src/message_codec_decode.cpp",
+      "priority": "P3",
+      "lines": 421,
+      "sha256": "35b8899194b4f1b68d9c63991897ee6a04d92b50ac9ecb769ff93378f775e228",
+      "status": "baseline"
+    },
+    {
+      "path": "sdk/src/rm2027_c.cpp",
+      "priority": "P3",
+      "lines": 341,
+      "sha256": "742c792bc907a2efb33f7cc6ea365decdd97783708901a31bd7db059110bd6db",
+      "status": "baseline"
+    },
+    {
+      "path": "sdk/src/rm2027_c_fields.cpp",
+      "priority": "P3",
+      "lines": 383,
+      "sha256": "799cbef072c8783eb3d532d44b19cc4d804b7e54f8861bcaed8a47c145cd3d4d",
+      "status": "baseline"
+    },
+    {
+      "path": "sdk/src/rm2027_c_json.cpp",
+      "priority": "P3",
+      "lines": 296,
+      "sha256": "65f14991df4a6cc328131c70515f6bedd711c9470047023ae78b93bfc89f2233",
+      "status": "baseline"
+    },
+    {
+      "path": "sdk/src/rm2027_c_json.hpp",
+      "priority": "P3",
+      "lines": 34,
+      "sha256": "6864bcfb9623af1222845da1c0bc0f37eeb6c6b254fe8a9fa52d57d7b8b3c054",
+      "status": "baseline"
+    },
+    {
+      "path": "sdk/src/rm2027_c_video.cpp",
+      "priority": "P3",
+      "lines": 263,
+      "sha256": "24eb62fd41720ce2b61935e08db4a65c86619d6958080efd1d33ec8fbbc96944",
+      "status": "baseline"
+    },
+    {
+      "path": "sdk/src/video_receiver.cpp",
+      "priority": "P3",
+      "lines": 316,
+      "sha256": "0fa71f2f0dc10b9081274bd8f562ffc818007a3711718efa462fe9f8aec33e59",
+      "status": "baseline"
+    },
+    {
+      "path": "sdk/tests/sdk_test.cpp",
+      "priority": "P3",
+      "lines": 309,
+      "sha256": "00f96fad32cf364a13d374b1748736ac2871a5d88aeb26e6bce2127b700ae05b",
+      "status": "baseline"
+    },
+    {
+      "path": "sdk/tests/video_receiver_test.cpp",
+      "priority": "P3",
+      "lines": 181,
+      "sha256": "666c312ab49af42ee9cb58d821406c7376a34819e235fc1bc597b1787ccf165a",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/application.cpp",
+      "priority": "P0-done",
+      "lines": 548,
+      "sha256": "76df27d3ef87c8e94a09630ad65eb06fea5e4c32ea7bfec38b2108f6e3ab4a45",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/application.hpp",
+      "priority": "P1",
+      "lines": 26,
+      "sha256": "a1f049620ac25cdaae5f6205ac081a16bb0a640e1c104c2c257126ad923298f2",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/application_types.hpp",
+      "priority": "P1",
+      "lines": 117,
+      "sha256": "afe627c6c2b221064311fa235d80cc6eead7f512a1ea1ffc90c48efebd6f68e7",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/background_services.cpp",
+      "priority": "P0",
+      "lines": 527,
+      "sha256": "30c083dfe21f6832d9617e9af8f3d34522c8de64e85be99c0dc346234fe92c50",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/background_services.hpp",
+      "priority": "P0",
+      "lines": 62,
+      "sha256": "bc592c9ea8884c1fa94eb3c1a560419f0209003e04db3e901c4f902ed21b4581",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/config.cpp",
+      "priority": "P1",
+      "lines": 370,
+      "sha256": "4d8b96e99bf8157135a562c6726bbb091e2ca22ce8b6f3cc8aea2bf7b669a9a1",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/config.hpp",
+      "priority": "P1",
+      "lines": 37,
+      "sha256": "e2540253a2d60e008aecd152223d0853c1a6de088a97bb4fe38239f89100aa73",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/custom_control_publisher.cpp",
+      "priority": "P1",
+      "lines": 147,
+      "sha256": "96f934cc7a5e248c9416d8cf8f9bd46be817d4578c66c9fd0d9522594f57ea1f",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/custom_control_publisher.hpp",
+      "priority": "P1",
+      "lines": 16,
+      "sha256": "f6fee0cabc8fa5ccf34bf033e9266d70939597df035eb5544b30367de3735987",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/imgui_setup.cpp",
+      "priority": "P1",
+      "lines": 80,
+      "sha256": "fba7c31ab7d9f6b1b8f5cb138b657d0fd23b9fae80ce480d4b0cf48e6adb12cb",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/imgui_setup.hpp",
+      "priority": "P1",
+      "lines": 24,
+      "sha256": "837875ad28546971f93b452308280b2e13949df1e3c56c13fe909fdb4952ede2",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/launch_options.cpp",
+      "priority": "P1",
+      "lines": 263,
+      "sha256": "7d6d5b4f61036220773dc8df5ae96effe8846540bc003010fb39b90ebe6a673e",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/match_display.hpp",
+      "priority": "P1",
+      "lines": 23,
+      "sha256": "aa81f3bedcac2a6bb825bd3e650a4227448fd96f853fb899831864369ed3b22c",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/metrics_writer.cpp",
+      "priority": "P1",
+      "lines": 202,
+      "sha256": "78939d2eff05e1d57694ef7ffd3fa9318cd3491953e421b5e8a685d92572fccc",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/metrics_writer.hpp",
+      "priority": "P1",
+      "lines": 73,
+      "sha256": "54fe87e5f52b9e2f86b9a4c4fda6b7253ed0f58cde266daa89ca19001de4b02f",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/number_parser.hpp",
+      "priority": "P1",
+      "lines": 80,
+      "sha256": "c5a530188eefb5d3e536fa5736da31356df49602720941efc0fcaac98d1a6cf6",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/perf_stats.cpp",
+      "priority": "P1",
+      "lines": 491,
+      "sha256": "7dfb608722054b847752e5c24742fd13ff6723aba28bcbf5fd4e7396ec762062",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/perf_stats.hpp",
+      "priority": "P1",
+      "lines": 190,
+      "sha256": "4ed33afd829a2cd81ed462c5775c747a3cba2d113f3b394165cc7e0c9477cc54",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/performance_settings.hpp",
+      "priority": "P1",
+      "lines": 37,
+      "sha256": "44346b9a639793a44bee326cd0192cea403cd3ba43e174ba765c786df54f10ef",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/robot_registry.cpp",
+      "priority": "P1",
+      "lines": 49,
+      "sha256": "c5b74036778d662794236390c3d3ff87849ee48bcaeeb9cb41942481e7121fbf",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/robot_registry.hpp",
+      "priority": "P1",
+      "lines": 148,
+      "sha256": "77c1db2122c98cb72b47141cc6b278a8ae43263d07d287d922a2ffadc7cf40eb",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/serial_bridge.cpp",
+      "priority": "P1",
+      "lines": 134,
+      "sha256": "c832ebbc909f53163983adee7973f351e0b168c4d8f31fbc94922c8675c860e9",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/serial_bridge.hpp",
+      "priority": "P1",
+      "lines": 13,
+      "sha256": "ab7c49b9525277bb2d5215a3b3b3f385dfd53d69d39b6410e7c262f5a75ab2f9",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/string_utils.hpp",
+      "priority": "P1",
+      "lines": 28,
+      "sha256": "5b2f420cc071eeb20b0c4994bed59f067c825c03832214f166121b05352f48a6",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/team_util.hpp",
+      "priority": "P1",
+      "lines": 58,
+      "sha256": "decee51b884aaa7807a2b9567f7377974ee205fe25245a4b5144511cb8f75ef5",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/video_flow_policy.hpp",
+      "priority": "P0",
+      "lines": 33,
+      "sha256": "5ccd74440842a0e17a85841f56eef758db0a720e769227a6b59e407466350be7",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/video_frame.hpp",
+      "priority": "P0",
+      "lines": 19,
+      "sha256": "a71b1c5c5527b9a3b1399c39f753c627ea82b58f4bb6cd1fce9095a67a32e90d",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/video_frame_converter.cpp",
+      "priority": "P0",
+      "lines": 252,
+      "sha256": "b0bdc251003c19e8609ffff2f6f1c6025308612db7d5dfb96c44abceaa32e7b0",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/video_frame_converter.hpp",
+      "priority": "P0",
+      "lines": 58,
+      "sha256": "2e10a48ec6a0f7c00220b2aa594839637fbc06291a48754e72d48aaa3ed0b810",
+      "status": "baseline"
+    },
+    {
+      "path": "src/app/video_frame_queue.hpp",
+      "priority": "P0",
+      "lines": 76,
+      "sha256": "14bc1dcb3b93b49edb1ceef061ce1c6ff146e5eccc6325beafd5a300d3b93353",
+      "status": "baseline"
+    },
+    {
+      "path": "src/custom_control_payload.cpp",
+      "priority": "P1",
+      "lines": 70,
+      "sha256": "f41668087bc0aebcd9e597eff25a22a007137b032fe59c70653048e889f46cc7",
+      "status": "baseline"
+    },
+    {
+      "path": "src/custom_control_payload.hpp",
+      "priority": "P1",
+      "lines": 50,
+      "sha256": "044ea40d4bf760975f5dad91f232bc6c2573d947d7a5fd2f9b1c718ddfcb726c",
+      "status": "baseline"
+    },
+    {
+      "path": "src/io/command_actions.cpp",
+      "priority": "P1",
+      "lines": 122,
+      "sha256": "d152d6b6706293f43877e6d09740a8205d7f478d101a6e0a6e1d841328da1942",
+      "status": "baseline"
+    },
+    {
+      "path": "src/io/command_actions.hpp",
+      "priority": "P1",
+      "lines": 47,
+      "sha256": "b853e29e59eb48dc647c4ea4f041c2f56245fef870c59b39b6e7921a28e4b9dd",
+      "status": "baseline"
+    },
+    {
+      "path": "src/io/command_sender.hpp",
+      "priority": "P1",
+      "lines": 239,
+      "sha256": "288d00597697bbfe2bf14f0dd7c24e21075cdc6b0207b8507ed3276204b48715",
+      "status": "baseline"
+    },
+    {
+      "path": "src/io/command_service.cpp",
+      "priority": "P1",
+      "lines": 333,
+      "sha256": "7632f4acef8c26f963213b0157f993d0365e7e25c7cd716d25b52fb13151899b",
+      "status": "baseline"
+    },
+    {
+      "path": "src/io/command_service.hpp",
+      "priority": "P1",
+      "lines": 144,
+      "sha256": "6e7a5167328cf6b90026ef094ffb530f31ffdff4926ae116196dae4a9cf101cd",
+      "status": "baseline"
+    },
+    {
+      "path": "src/io/controller_input.hpp",
+      "priority": "P1",
+      "lines": 251,
+      "sha256": "cf5d6d13051f964b4c35964008c023565112945e2eb2ee30b52695c71d1a762e",
+      "status": "baseline"
+    },
+    {
+      "path": "src/io/mqtt_client.cpp",
+      "priority": "P0",
+      "lines": 382,
+      "sha256": "fbb0ebe998cd71e88ac3365d6efc9cac3e95790bfdcf2903431d762a5067b000",
+      "status": "baseline"
+    },
+    {
+      "path": "src/io/mqtt_client.hpp",
+      "priority": "P0",
+      "lines": 239,
+      "sha256": "a2ac321d190f3c197252cdfbf115d508de5b27c1defdd61ba014267952e27644",
+      "status": "baseline"
+    },
+    {
+      "path": "src/io/mqtt_client_internal.hpp",
+      "priority": "P0",
+      "lines": 66,
+      "sha256": "8eb9e83cd19f97d32571b95fda7685cd02078017b80f3ca2c948f19a1661161d",
+      "status": "baseline"
+    },
+    {
+      "path": "src/io/mqtt_client_session.cpp",
+      "priority": "P0",
+      "lines": 486,
+      "sha256": "bfda18b8fbf239a8a65918f205a4a6fe7e7ff38ea2401de93500fb41aa00e8a5",
+      "status": "baseline"
+    },
+    {
+      "path": "src/io/mqtt_message_queue.cpp",
+      "priority": "P0-done",
+      "lines": 322,
+      "sha256": "defe2c2a0ea107edd359f22fda6b55d531a3a2124d0b845064c0e45e8d87aa28",
+      "status": "baseline"
+    },
+    {
+      "path": "src/io/mqtt_message_queue.hpp",
+      "priority": "P0",
+      "lines": 111,
+      "sha256": "11a89d647050a2df6470550fe24ad9a98cfee6d44545405731c85051f2416177",
+      "status": "baseline"
+    },
+    {
+      "path": "src/io/reconnect_backoff.hpp",
+      "priority": "P1",
+      "lines": 26,
+      "sha256": "396b6169a356a4b46cd1ab28b244d563fe25382c1a8cc6632b151d2ef2a71874",
+      "status": "baseline"
+    },
+    {
+      "path": "src/io/referee_frame.hpp",
+      "priority": "P1",
+      "lines": 387,
+      "sha256": "628f09faea46875313faf27fa1d95d1e0d65a5e535ab8289c50aa6de71b8ec90",
+      "status": "baseline"
+    },
+    {
+      "path": "src/io/serial_controller.cpp",
+      "priority": "P1",
+      "lines": 354,
+      "sha256": "6ca1f4a70e2d6cc06864dd3543854128c75077d6dea5a76ee2fc7ed092bdaa11",
+      "status": "baseline"
+    },
+    {
+      "path": "src/io/serial_controller.hpp",
+      "priority": "P1",
+      "lines": 175,
+      "sha256": "271c0a3992692455718d7a5b330f68288885887719ed889853ce2a15f43e6249",
+      "status": "baseline"
+    },
+    {
+      "path": "src/io/video_stream_receiver.cpp",
+      "priority": "P0",
+      "lines": 254,
+      "sha256": "42278bab70d0d84b5b8a590421443259a5676e9293247a7fc7064af2c9b7215d",
+      "status": "baseline"
+    },
+    {
+      "path": "src/io/video_stream_receiver.hpp",
+      "priority": "P0",
+      "lines": 88,
+      "sha256": "90774c7f30512b40dcddd5c9fa1d5e1de32e561544781318e6a9fbead6fd0494",
+      "status": "baseline"
+    },
+    {
+      "path": "src/keyboard_mouse_publisher.cpp",
+      "priority": "P0",
+      "lines": 254,
+      "sha256": "09a8552bceba47430c0d67b61c27c2467216f21f6b81102bd28ea7033267c065",
+      "status": "baseline"
+    },
+    {
+      "path": "src/keyboard_mouse_state_internal.hpp",
+      "priority": "P0",
+      "lines": 160,
+      "sha256": "92d9b67a993a0492a85907ee44ac4ed1605e64d59b2b58e746793106b6c37222",
+      "status": "baseline"
+    },
+    {
+      "path": "src/keyboard_mouse_state_manager.cpp",
+      "priority": "P0",
+      "lines": 446,
+      "sha256": "b119b48d82cf7d9769ba0162bffe2cf2abc5726bfe6470804d746c86c5c77361",
+      "status": "baseline"
+    },
+    {
+      "path": "src/keyboard_mouse_state_manager.hpp",
+      "priority": "P0",
+      "lines": 153,
+      "sha256": "2d600d853e617f4be3692530d523c8b9f23535c059cbb8c80625c270b1bda097",
+      "status": "baseline"
+    },
+    {
+      "path": "src/logging/logging.cpp",
+      "priority": "P1",
+      "lines": 415,
+      "sha256": "608a0b7c63e963a2812feceefe715e4873098d12815b8784198f602380203e41",
+      "status": "baseline"
+    },
+    {
+      "path": "src/logging/logging.hpp",
+      "priority": "P1",
+      "lines": 124,
+      "sha256": "0ac1766b3997fd2cfd4a6e3b4081dfea324e98ca8b52c7f29bd0d9b1d4f9dc70",
+      "status": "baseline"
+    },
+    {
+      "path": "src/logging/logging_internal.hpp",
+      "priority": "P1",
+      "lines": 103,
+      "sha256": "22b960404930e0865a696abbc30c47ac0a5ee7917e8eca4d259cc80fcaa6c313",
+      "status": "baseline"
+    },
+    {
+      "path": "src/logging/network_capture.cpp",
+      "priority": "P1",
+      "lines": 361,
+      "sha256": "0976e4b82ead2f81b3696b7ddc5c030c50e95afc464ebdc2ee4f73cd506241cd",
+      "status": "baseline"
+    },
+    {
+      "path": "src/logging/network_capture_format.hpp",
+      "priority": "P1",
+      "lines": 28,
+      "sha256": "8ef30da2c39e309609a6044910bfd11a75229812c7b6a761348eac40be585066",
+      "status": "baseline"
+    },
+    {
+      "path": "src/main.cpp",
+      "priority": "P1",
+      "lines": 71,
+      "sha256": "172bca4bbc681210cd40b835a063b312abbe4fb28257455473f2a8fd02dfb3f1",
+      "status": "baseline"
+    },
+    {
+      "path": "src/main_window.cpp",
+      "priority": "P2",
+      "lines": 460,
+      "sha256": "3bcc5908a365782acf570a68c6d4f79510085341d6852361c764d8d2b05b2a7c",
+      "status": "baseline"
+    },
+    {
+      "path": "src/main_window.hpp",
+      "priority": "P2",
+      "lines": 74,
+      "sha256": "a2a6d43ae03cfd239e99a85085678be1932f85f40f0b1606c14ca5b3a7d92249",
+      "status": "baseline"
+    },
+    {
+      "path": "src/main_window_internal.hpp",
+      "priority": "P2",
+      "lines": 20,
+      "sha256": "9664ced111d6e2ea9478669b5a43ba97283d31e3b2647ff17bb8fe9932b2f84b",
+      "status": "baseline"
+    },
+    {
+      "path": "src/main_window_overlays.cpp",
+      "priority": "P2",
+      "lines": 141,
+      "sha256": "75b3f4081a64b42aac5d201ced2a5ff4fb56b1e8928256f4ca0d9ca6642f657b",
+      "status": "baseline"
+    },
+    {
+      "path": "src/mqtt/event_dedup.cpp",
+      "priority": "P1",
+      "lines": 25,
+      "sha256": "31ee92cf7e48f624b527f853ad446a4b81faddb6fde7d9be78f80bbc7f9acace",
+      "status": "baseline"
+    },
+    {
+      "path": "src/mqtt/event_dedup.hpp",
+      "priority": "P1",
+      "lines": 42,
+      "sha256": "a7ed9ad8d3cde2fe8eacbfe8000bb9216979a9d68c6ba73d666379079120882f",
+      "status": "baseline"
+    },
+    {
+      "path": "src/mqtt/event_formatter.cpp",
+      "priority": "P1",
+      "lines": 309,
+      "sha256": "c24448c5af56a8dcd0d30c5bc9ea6fb2612a4070813296d43b5c136414ef80ce",
+      "status": "baseline"
+    },
+    {
+      "path": "src/mqtt/event_formatter.hpp",
+      "priority": "P1",
+      "lines": 24,
+      "sha256": "8753793742ca0cb30d3ff9ff3e85e5565ad986dd5396d41f03a08bc32bb8bb16",
+      "status": "baseline"
+    },
+    {
+      "path": "src/mqtt/handlers.hpp",
+      "priority": "P1",
+      "lines": 60,
+      "sha256": "51a4a1181f8a8fd3fe3c7af0657cca4447fdbfa2d4c3b9eb3037bc0a03d05af8",
+      "status": "baseline"
+    },
+    {
+      "path": "src/mqtt/handlers_match.cpp",
+      "priority": "P1",
+      "lines": 240,
+      "sha256": "59c8bd67c5714a4608cb41b41dfdc0b495d3b4fb59ec710ae40e37ce29d47154",
+      "status": "baseline"
+    },
+    {
+      "path": "src/mqtt/handlers_robot.cpp",
+      "priority": "P1",
+      "lines": 171,
+      "sha256": "7097225226257e66f62cbe30dcc183cb1ecf2f2eec22d821f5dfb900bbfede8f",
+      "status": "baseline"
+    },
+    {
+      "path": "src/mqtt/handlers_ui.cpp",
+      "priority": "P1",
+      "lines": 329,
+      "sha256": "31a07ef7ffd7545c07d2138b934290855f46840430f82e62b6bfa8256ec5e29e",
+      "status": "baseline"
+    },
+    {
+      "path": "src/mqtt/mqtt_router.cpp",
+      "priority": "P1",
+      "lines": 123,
+      "sha256": "ce53ceeedb720bac98dc9b000e1d55f3419f025c9ef5692b7396ea6b2e3313e1",
+      "status": "baseline"
+    },
+    {
+      "path": "src/mqtt/mqtt_router.hpp",
+      "priority": "P1",
+      "lines": 73,
+      "sha256": "bbff8d120695e9f6a397578f6fb02546e9ecfc6cbe3938c7ac410013c4068e72",
+      "status": "baseline"
+    },
+    {
+      "path": "src/mqtt/protocol_stats.cpp",
+      "priority": "P1",
+      "lines": 174,
+      "sha256": "7202ef18a07741ecf62b041db6f57a5e0449359eb1ffdc421e88157ac71052e4",
+      "status": "baseline"
+    },
+    {
+      "path": "src/mqtt/protocol_stats.hpp",
+      "priority": "P1",
+      "lines": 56,
+      "sha256": "677f3b2e264ccaf1bd07261b203c0a27ac0f05627d0f662d08f5cb83be73babb",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/bottom_panel.cpp",
+      "priority": "P2",
+      "lines": 287,
+      "sha256": "042b241d9c2607cba2a691245dc5f3ef7d7bc1d711c2ae38f4bda96d81bc216a",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/bottom_panel.hpp",
+      "priority": "P2",
+      "lines": 15,
+      "sha256": "bb96a4b1bddc0092a02a38d2eefbb1509250481c40dc91b06c8f4ae834f8c614",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/buff_panel.cpp",
+      "priority": "P2",
+      "lines": 238,
+      "sha256": "f24f34f6702d8f0b8db1a37559eb35ce8108c55ea2bba4ecaaa19634d332c068",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/buff_panel.hpp",
+      "priority": "P2",
+      "lines": 25,
+      "sha256": "9c9cad2ae4e23b105af4cceccf162ac839927c27ddb33c6eabe8df262e44606f",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/commander_panel.cpp",
+      "priority": "P2",
+      "lines": 323,
+      "sha256": "55af6be5648ec4ca16abad34acb0e367dc4a33fe9506ee79f74d71cce22065fb",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/commander_panel.hpp",
+      "priority": "P2",
+      "lines": 27,
+      "sha256": "b8071ae752930183342ab5478ee740345990418f01ef9c871c40970e7a8891f5",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/commander_panel_center.cpp",
+      "priority": "P2",
+      "lines": 283,
+      "sha256": "8fc7c02d7305dd8d9822ae7d4c2fa75c99aaf96a412c13d607f97ebf76cbbf89",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/commander_panel_controls.cpp",
+      "priority": "P2",
+      "lines": 141,
+      "sha256": "69c1546725405b9919f6250e82b98e4f65b2dd65b9eb1b2c010cd33ba7206409",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/commander_panel_controls.hpp",
+      "priority": "P2",
+      "lines": 56,
+      "sha256": "61c335f0fa414e515a7b2ddcc78895290cff3d05d257258d820f451230e2ab6f",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/commander_panel_internal.hpp",
+      "priority": "P2",
+      "lines": 84,
+      "sha256": "0a8b136c8ddf33e206d16dea1d8b0d3baf0b1173fa19a23dedafa870f8a64387",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/commander_panel_layout.cpp",
+      "priority": "P2",
+      "lines": 241,
+      "sha256": "647add6d44d4172c70d6d68b60a985a0d085c35fdee83ecad006ec321c6859a2",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/commander_panel_layout.hpp",
+      "priority": "P2",
+      "lines": 148,
+      "sha256": "5cd59f3f297fc07ee96c50659189ceeaa80238f7c7f3b58ba83ad869224899fb",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/commander_panel_left.cpp",
+      "priority": "P2",
+      "lines": 240,
+      "sha256": "126385771d23fa539fae45df94d0ff3a509f1d5414626f07ab1ce3f7b3eb8168",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/commander_panel_map.cpp",
+      "priority": "P2",
+      "lines": 293,
+      "sha256": "f0bb0b41f94ab41f8b2538e7ead467eaa3fafb5d8035f5ccac55bfb693710ff0",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/commander_panel_right.cpp",
+      "priority": "P2",
+      "lines": 154,
+      "sha256": "dddf80a39694009a63de9a78b783a4e526255d6d6dc11b956b3df422bf1a14f0",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/commander_panel_tabs.cpp",
+      "priority": "P2",
+      "lines": 123,
+      "sha256": "8a6f74e8845f60ecd099ca7f698b91e7cb199b8f0784189b757256ee7171d8ff",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/crosshair.cpp",
+      "priority": "P2",
+      "lines": 164,
+      "sha256": "2fe78727a63cdcef832cabe87debeff31e944d5a146bea66de4a2882d1294cda",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/crosshair.hpp",
+      "priority": "P2",
+      "lines": 13,
+      "sha256": "956afbadfa2092a2d10ff2e983a0c8986e3ef107a601d3f338e502b73abd5272",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/header_panel.cpp",
+      "priority": "P2",
+      "lines": 431,
+      "sha256": "4449058f40d6dbbe1369139872a89d0467e58c139510d7c88d70b93a58baae0b",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/header_panel.hpp",
+      "priority": "P2",
+      "lines": 17,
+      "sha256": "4b4daa41322ab4a758b48d78994cb7027ab7e8edf59831de3fedf19d72caf5ac",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/header_panel_banners.cpp",
+      "priority": "P2",
+      "lines": 227,
+      "sha256": "7bee15bd9d82d3cc299a32091116bb3c6c0bfdf83fc4badae61ef6e9be8943e9",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/log_panel.cpp",
+      "priority": "P2",
+      "lines": 188,
+      "sha256": "50b0a71ca7a0be86aeeb7f69c2caa90bf8042ef24d72d7e0cc6bce13037ca27a",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/log_panel.hpp",
+      "priority": "P2",
+      "lines": 11,
+      "sha256": "2bd2d5b68b7680e85357723caebcfc7e4641affe4f306e840bb3bd7e4f34f14d",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/mini_map.cpp",
+      "priority": "P2",
+      "lines": 400,
+      "sha256": "83c30b8906f7642c15651856e9b1dcbcad74f2ba690e2f3e933166826565ec97",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/mini_map.hpp",
+      "priority": "P2",
+      "lines": 28,
+      "sha256": "22a3a0a0a1d6a653232a518720c2e01fe8f6e8f73ff24490717eb3311de48d15",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/panel_layout.cpp",
+      "priority": "P2",
+      "lines": 332,
+      "sha256": "f4a0381108abe8e9ee52eeca6cd1573985e099990a97a06f461dc329642e390d",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/panel_layout.hpp",
+      "priority": "P2",
+      "lines": 141,
+      "sha256": "99c57c8f2c218422506bffbe3d73745d5d555ff0bcbb8d4ea90a3c5e750647d5",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/perf_panel.cpp",
+      "priority": "P2",
+      "lines": 244,
+      "sha256": "c452e441939ce32ecfb226328969d59bd894fbb2eac0b79ab9e39d6d06eadf61",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/perf_panel.hpp",
+      "priority": "P2",
+      "lines": 17,
+      "sha256": "26cedf76ecfdb95a2fa105533d43f7be7a986ceb66c2e4430828e6624c34033b",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/protocol_panel.cpp",
+      "priority": "P2",
+      "lines": 400,
+      "sha256": "6174731ad34438e49a7a19a9176a4e53c9625620d4ffdfd458444e6c0ae87613",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/protocol_panel.hpp",
+      "priority": "P2",
+      "lines": 22,
+      "sha256": "8319831dad38b68ac186ca1eeb1ff70f1b07445b7a9a561e09d7c369632e7e62",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/robot_status_panel.cpp",
+      "priority": "P2",
+      "lines": 268,
+      "sha256": "4066707861155d8e5ee5978d73880fdf396a7c4d208d60cc6d1e1647ad9bc47b",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/robot_status_panel.hpp",
+      "priority": "P2",
+      "lines": 10,
+      "sha256": "22df73d5278cabf341f2973722ce6560e03ed48259c649956a5e00ca23ff9b18",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/start_panel.cpp",
+      "priority": "P2",
+      "lines": 377,
+      "sha256": "314ae1606036d6a6785d49d23b3affd209ecce4b54eb00868dd4d04d8ac265b4",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/start_panel.hpp",
+      "priority": "P2",
+      "lines": 18,
+      "sha256": "c7e9b6619e690f7a08b9de5111f42164bfa7f5f80a506c1b8e8a54e1da9d03a0",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/start_panel_assembly.cpp",
+      "priority": "P2",
+      "lines": 263,
+      "sha256": "6c35e6008c39be6884e8f5fb254bd1915af56daecad8d1dcbe0ecfc8baed35e5",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/start_panel_assembly_panel.cpp",
+      "priority": "P2",
+      "lines": 231,
+      "sha256": "dcb1cd760b8bb93f9823ac70e72e34f0d7deb6abbe9970d0f37cbcc4907f71fa",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/start_panel_common.cpp",
+      "priority": "P2",
+      "lines": 382,
+      "sha256": "635e0f8731b03c1101ccac57f6f38b1ba5f0c6fa8d9f8d5865c3f3946bcb4e3b",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/start_panel_internal.hpp",
+      "priority": "P2",
+      "lines": 286,
+      "sha256": "e368215e3b80cdc029033d7702ebbbf119c985812a379cd3f2a4920fe57478f9",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/start_panel_login.cpp",
+      "priority": "P2",
+      "lines": 474,
+      "sha256": "f4ea89ef2866953c8ad6d4bca7f3dcff31d8ae0ee0a2fb6fe75133826fc70290",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/start_panel_login_state.cpp",
+      "priority": "P2",
+      "lines": 393,
+      "sha256": "14cb767272e0370e510d7be001e53ecf3e1405c01b9d796fbd8590d3ade62c64",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/start_panel_rows.cpp",
+      "priority": "P2",
+      "lines": 456,
+      "sha256": "793cb6c589c7b9e68a06d3d3466344e04b34d9ff106b9a71ca57b0967aa33393",
+      "status": "baseline"
+    },
+    {
+      "path": "src/panel/start_panel_sections.cpp",
+      "priority": "P2",
+      "lines": 374,
+      "sha256": "e7d9f1df948ecf70c2207813d21a9b65e942b6f9e9c9bc42edfe1a9443aac575",
+      "status": "baseline"
+    },
+    {
+      "path": "src/platform/gpu_timestamp_pool.cpp",
+      "priority": "P1",
+      "lines": 89,
+      "sha256": "c550558571254199c556965af52d90a9f7407f311e5a6e3d38da3beb0f834007",
+      "status": "baseline"
+    },
+    {
+      "path": "src/platform/gpu_timestamp_pool.hpp",
+      "priority": "P1",
+      "lines": 58,
+      "sha256": "30b6fa1bc4d8b529aa6d882d60f473898be9de14ca15ca49a44893e80589191b",
+      "status": "baseline"
+    },
+    {
+      "path": "src/platform/gpu_timestamps.hpp",
+      "priority": "P1",
+      "lines": 22,
+      "sha256": "ccd7942b8fee67c6208693e14733a5fb36ebbb37ca1535e3b8308fc9ec9637a7",
+      "status": "baseline"
+    },
+    {
+      "path": "src/platform/gpu_timing_types.hpp",
+      "priority": "P1",
+      "lines": 15,
+      "sha256": "807edd7a733b43f7eced0e85ca85d4c2fc29186ccf05b0267ccb761cbe7d78be",
+      "status": "baseline"
+    },
+    {
+      "path": "src/platform/linux_platform_backend.cpp",
+      "priority": "P1",
+      "lines": 125,
+      "sha256": "7f3be4edff1ac73304e65cc6880eec9fb9ca914672b9ae738b104b72127917f5",
+      "status": "baseline"
+    },
+    {
+      "path": "src/platform/linux_platform_backend_frame.cpp",
+      "priority": "P0",
+      "lines": 295,
+      "sha256": "de3ec8def84e40270e340213be04b6f4f8636785d4be241b7ad31b6ae9cde5ad",
+      "status": "baseline"
+    },
+    {
+      "path": "src/platform/linux_platform_backend_init.cpp",
+      "priority": "P0",
+      "lines": 303,
+      "sha256": "c79e5c8134acf29489061def78a58a2fadd8786a1b6ef33c74f38e706ca547d5",
+      "status": "baseline"
+    },
+    {
+      "path": "src/platform/linux_platform_backend_internal.hpp",
+      "priority": "P0",
+      "lines": 136,
+      "sha256": "5e17cfbd2b1652b9421feddfd997f87288dddee314f847f484503846bcc8153f",
+      "status": "baseline"
+    },
+    {
+      "path": "src/platform/linux_platform_backend_vulkan.cpp",
+      "priority": "P0",
+      "lines": 241,
+      "sha256": "5144c2d6c0f57343915132510319847b43fb335e953464da2a49923d9d90a367",
+      "status": "baseline"
+    },
+    {
+      "path": "src/platform/linux_platform_backend_vulkan_setup.cpp",
+      "priority": "P0",
+      "lines": 286,
+      "sha256": "df6c138fb6d3507218aeac928033bbcd295fabbf9d30be5c0a692215367fdff1",
+      "status": "baseline"
+    },
+    {
+      "path": "src/platform/platform_backend.hpp",
+      "priority": "P0",
+      "lines": 70,
+      "sha256": "d3a26623f87cf49788cd3b3508230bfefe814d8c7fe0376e83f67f4d16e8ca7b",
+      "status": "baseline"
+    },
+    {
+      "path": "src/platform/present_config.hpp",
+      "priority": "P1",
+      "lines": 55,
+      "sha256": "5e5bb4fac3fe5beb1055168ae756bc3991cfc8dd3dc4c58c3fddea53f89e37e0",
+      "status": "baseline"
+    },
+    {
+      "path": "src/platform/ring_index_policy.hpp",
+      "priority": "P1",
+      "lines": 18,
+      "sha256": "9e6e6219d994cc7b3b2c4ce230a1a287034d1175380eb864be62c16385f5b770",
+      "status": "baseline"
+    },
+    {
+      "path": "src/platform/vulkan_texture.cpp",
+      "priority": "P0",
+      "lines": 293,
+      "sha256": "56f8b59cacc4284e55f49a888bdb56daf656c906dfabe8850a3f82f0246da446",
+      "status": "baseline"
+    },
+    {
+      "path": "src/platform/vulkan_texture.hpp",
+      "priority": "P0",
+      "lines": 84,
+      "sha256": "5c4e8eefbb65628744cd64547be963717b333c199dadc9071614b05cfc6ed074",
+      "status": "baseline"
+    },
+    {
+      "path": "src/platform/vulkan_texture_internal.hpp",
+      "priority": "P0",
+      "lines": 162,
+      "sha256": "4e164031097238eedae8e450122d9fae90a3e763a316e23c734f8e1837b59cbd",
+      "status": "baseline"
+    },
+    {
+      "path": "src/platform/vulkan_texture_static.cpp",
+      "priority": "P0",
+      "lines": 61,
+      "sha256": "716474eaa9691ec329fc6590eb25d91fcc4eff386788b94290937c3fab49273e",
+      "status": "baseline"
+    },
+    {
+      "path": "src/platform/vulkan_texture_upload.cpp",
+      "priority": "P0",
+      "lines": 375,
+      "sha256": "9036fa86cc899d745a2476f250614516d4ffef06d3b5e49de39450c696ed01f0",
+      "status": "baseline"
+    },
+    {
+      "path": "src/platform/vulkan_texture_video.cpp",
+      "priority": "P0",
+      "lines": 417,
+      "sha256": "127cb9040a581bdb03ab64b1564e571e9d490a69c8512b7843a2571fc9a6c77a",
+      "status": "baseline"
+    },
+    {
+      "path": "src/protocol/message_metadata.cpp",
+      "priority": "P1",
+      "lines": 111,
+      "sha256": "8ecfac3160e3343e0bf9c9a7d7fa7736f369497e1ea880e3835532e4acb295e0",
+      "status": "baseline"
+    },
+    {
+      "path": "src/protocol/message_metadata.hpp",
+      "priority": "P1",
+      "lines": 61,
+      "sha256": "208230fab2e490cc2fa188e32421832e17875b21a139d1d9c18c21fea1c9ce9d",
+      "status": "baseline"
+    },
+    {
+      "path": "src/protocol/outgoing_validator.cpp",
+      "priority": "P1",
+      "lines": 191,
+      "sha256": "7bb9802b3dc05bc6f39f599873782ddc3efb2f5851ef0179e4003f3c132727e2",
+      "status": "baseline"
+    },
+    {
+      "path": "src/protocol/outgoing_validator.hpp",
+      "priority": "P1",
+      "lines": 38,
+      "sha256": "e9d5260a6598395304e1cc4496d374495ea4204513f34e6c6566a3f05a75df0f",
+      "status": "baseline"
+    },
+    {
+      "path": "src/protocol/radar_wire.cpp",
+      "priority": "P1",
+      "lines": 246,
+      "sha256": "7e145e55edce172fa195d7f37a46c08967a1d3c46d5e2d538b12e8c27c2f3eec",
+      "status": "baseline"
+    },
+    {
+      "path": "src/protocol/radar_wire.hpp",
+      "priority": "P1",
+      "lines": 56,
+      "sha256": "5a5fc336f14ed8ac550af055662353a4925092f13081bd0722cf3c97ddb2bde8",
+      "status": "baseline"
+    },
+    {
+      "path": "src/resource/resources.cpp",
+      "priority": "P1",
+      "lines": 146,
+      "sha256": "e091a29426cc60d5e71ade14c1aecfce010ff316f1e34cd9cae05f5dd88ecc15",
+      "status": "baseline"
+    },
+    {
+      "path": "src/resource/resources.hpp",
+      "priority": "P1",
+      "lines": 57,
+      "sha256": "d65720da4732b21b1850333ddd38631045ec5f96a70593e9aca734e5258a884e",
+      "status": "baseline"
+    },
+    {
+      "path": "src/state/match_snapshot.hpp",
+      "priority": "P1",
+      "lines": 118,
+      "sha256": "85cd8f4495daa5603a96df38dc9253de46b17a3d8c506e2b72c210c049abd182",
+      "status": "baseline"
+    },
+    {
+      "path": "src/state/session_state.hpp",
+      "priority": "P1",
+      "lines": 14,
+      "sha256": "5821ce0aca1bb34812f7957120044a26b398c5297c595bfdb23e22b5d2344c19",
+      "status": "baseline"
+    },
+    {
+      "path": "src/state/timed_state.cpp",
+      "priority": "P1",
+      "lines": 169,
+      "sha256": "a3883bcbbf915553c346621c9972beb518c76142ee3ce62069bdd00301d88702",
+      "status": "baseline"
+    },
+    {
+      "path": "src/state/timed_state.hpp",
+      "priority": "P1",
+      "lines": 95,
+      "sha256": "758bf0412369ac96edfd8fa5b42e6e5f9c4b38aec2e6850be46a3df6dff93b14",
+      "status": "baseline"
+    },
+    {
+      "path": "src/state/ui_state.hpp",
+      "priority": "P1",
+      "lines": 46,
+      "sha256": "cbd4ad8dbd626e668a244794a7d185fef5c989537967f86aebfa73bb749f070e",
+      "status": "baseline"
+    },
+    {
+      "path": "src/ui/format_utils.hpp",
+      "priority": "P2",
+      "lines": 46,
+      "sha256": "4b88c3afa31a9db0e14ff2eeae0ba1a1cc6a1b120422579325494bca9151d674",
+      "status": "baseline"
+    },
+    {
+      "path": "src/ui/hud_primitives.hpp",
+      "priority": "P2",
+      "lines": 111,
+      "sha256": "2bce72c46cf21b818875bc550a1225edbc2a69557ee0a0db93b59ab551e31e7e",
+      "status": "baseline"
+    },
+    {
+      "path": "src/ui/theme.hpp",
+      "priority": "P2",
+      "lines": 168,
+      "sha256": "585d6f952ba4e24761f0608f7cb31d9e9f38c8f3b1908174f3ef066e231fd10d",
+      "status": "baseline"
+    },
+    {
+      "path": "src/ui/video_uv.hpp",
+      "priority": "P2",
+      "lines": 22,
+      "sha256": "fec3e9ffe404c153f16324a7e0b649138f4b37c9527c5a337ada605921af663c",
+      "status": "baseline"
+    },
+    {
+      "path": "src/video/video_decoder.cpp",
+      "priority": "P0",
+      "lines": 624,
+      "sha256": "950d22761974abd5cfff59346cc6e65925c5cc1c15fe54ff7d3d204cdc4a9568",
+      "status": "baseline"
+    },
+    {
+      "path": "src/video/video_decoder.hpp",
+      "priority": "P0",
+      "lines": 103,
+      "sha256": "3976ce680573a4b7ec373afcbcbf43063b6bc84e11cdd822a930fc25aee77e15",
+      "status": "baseline"
+    },
+    {
+      "path": "src/video/video_shards_manager.cpp",
+      "priority": "P0",
+      "lines": 391,
+      "sha256": "3ea694161f0d5f42734e8874a8a40e1283032eed749a4e58365c9fa4f0f6c46d",
+      "status": "baseline"
+    },
+    {
+      "path": "src/video/video_shards_manager.hpp",
+      "priority": "P0",
+      "lines": 127,
+      "sha256": "03f44d7fb53017573a3abe5106bfd5c106b5b4210ebef7c45354cf04916f6c69",
+      "status": "baseline"
+    },
+    {
+      "path": "src/video/video_stats.cpp",
+      "priority": "P1",
+      "lines": 80,
+      "sha256": "1f333f7bbca22599a9d55ec710a0f3fc1f58cacb91de419f07d002efc78f86ef",
+      "status": "baseline"
+    },
+    {
+      "path": "src/video/video_stats.hpp",
+      "priority": "P1",
+      "lines": 39,
+      "sha256": "60c69c2c0eb4b32f91d8c0a3c4713bb0bdf9115ef2d8ba89aa76661b0a8cfd92",
+      "status": "baseline"
+    },
+    {
+      "path": "src/video/video_stream_manager.cpp",
+      "priority": "P0",
+      "lines": 157,
+      "sha256": "a1bef28a150b13dcff78e518b91c2dcff84a201f5a8968d886c25419423865c8",
+      "status": "baseline"
+    },
+    {
+      "path": "src/video/video_stream_manager.hpp",
+      "priority": "P0",
+      "lines": 65,
+      "sha256": "0e5744d150542703e3af9d9db79086f9072e81f5079e01f2bc7b360e4c2f6e68",
+      "status": "baseline"
+    },
+    {
+      "path": "src/video/video_types.cpp",
+      "priority": "P0",
+      "lines": 283,
+      "sha256": "60fec1a37eb5df572bc16cfbe9893f3e3797877e20f08b5ad6c2b591bf9f785e",
+      "status": "baseline"
+    },
+    {
+      "path": "src/video/video_types.hpp",
+      "priority": "P0",
+      "lines": 68,
+      "sha256": "238ceb772cda29c4e887e2c21425358e7fc717fe798654784da12b0d45c5207f",
+      "status": "baseline"
+    },
+    {
+      "path": "src/video/zero_copy_status.hpp",
+      "priority": "P1",
+      "lines": 33,
+      "sha256": "f8885cc017cd169d8222fcc36f73166427f43b3b4e63b4b8b182729ad3e6f58a",
+      "status": "baseline"
+    },
+    {
+      "path": "tests/config_test.cpp",
+      "priority": "P4",
+      "lines": 188,
+      "sha256": "3bf9f08792b3c2b7d712cd0f341cb0a78f1cdaf38284f114a21da03fb8f9d0f1",
+      "status": "baseline"
+    },
+    {
+      "path": "tests/hevc_encode_matrix.cpp",
+      "priority": "P4",
+      "lines": 331,
+      "sha256": "04abcb735e746bd1bda79e8088655e5213ad359046385e5e4d4acfb63e0e7fe9",
+      "status": "baseline"
+    },
+    {
+      "path": "tests/metrics_writer_test.cpp",
+      "priority": "P4",
+      "lines": 96,
+      "sha256": "0a6e5c0868e02005240761a3610a319c2fbb8286ad2e43a25c0455ca068f94d9",
+      "status": "baseline"
+    },
+    {
+      "path": "tests/mqtt_message_queue_test.cpp",
+      "priority": "P4",
+      "lines": 282,
+      "sha256": "6de58c511b2390cbd6115904b23e19f2e4e2ef23cea2f772ea0498067fbf401a",
+      "status": "baseline"
+    },
+    {
+      "path": "tests/p0_feature_test.cpp",
+      "priority": "P4",
+      "lines": 249,
+      "sha256": "475b6fc34443155ecf061c20c2f5e831418af8812d4b1ca6077820f2c8869985",
+      "status": "baseline"
+    },
+    {
+      "path": "tests/present_timestamp_test.cpp",
+      "priority": "P4",
+      "lines": 90,
+      "sha256": "0bd7f9fb22e2e354f28059d0cbd54bdc53d8f46ae253ae472be315fb5b8886c2",
+      "status": "baseline"
+    },
+    {
+      "path": "tests/run_all.py",
+      "priority": "P4",
+      "lines": 329,
+      "sha256": "12f67f73a10e60a60043b134adf2f032a8f4468d09011cc4b72186feb563e9d2",
+      "status": "baseline"
+    },
+    {
+      "path": "tests/rune_command_test.cpp",
+      "priority": "P4",
+      "lines": 223,
+      "sha256": "eab9973fe5669fde069d7c6d2c79ecab6b1a04ff26aa0e6a6c01ab4f92ac13a0",
+      "status": "baseline"
+    },
+    {
+      "path": "tests/test_identity.cpp",
+      "priority": "P4",
+      "lines": 145,
+      "sha256": "e935fb022fdbe92509e3eec01cbe147c6dc3f6219e3aac6a84904da5b0c46a29",
+      "status": "baseline"
+    },
+    {
+      "path": "tests/test_main.cpp",
+      "priority": "P4",
+      "lines": 50,
+      "sha256": "9df0b62ddabe5264324089fa7c5e2f7423aed1d4a815ad5d7299e17504c6afa4",
+      "status": "baseline"
+    },
+    {
+      "path": "tests/test_publish_gate.cpp",
+      "priority": "P4",
+      "lines": 191,
+      "sha256": "e7866670f4e8edf7aef23ac477a505769d9575ef72af999547df82d58b7e802e",
+      "status": "baseline"
+    },
+    {
+      "path": "tests/test_python_tools.py",
+      "priority": "P4",
+      "lines": 492,
+      "sha256": "cd2d1830cd6d76462aa937a872f07b8b161d02f2ab6364ae027dcce4d6b4a373",
+      "status": "baseline"
+    },
+    {
+      "path": "tests/test_referee.cpp",
+      "priority": "P4",
+      "lines": 305,
+      "sha256": "41238dff45700d7cff5b75209bb1a9e87c811e166a3d90654812af8fdb6807b8",
+      "status": "baseline"
+    },
+    {
+      "path": "tests/test_sdk_python.py",
+      "priority": "P4",
+      "lines": 174,
+      "sha256": "d684afaeac2d0e3945a7af7c150e4004117a336bc9ed1eddf49e2494ce4ee39b",
+      "status": "baseline"
+    },
+    {
+      "path": "tests/test_support.hpp",
+      "priority": "P4",
+      "lines": 52,
+      "sha256": "f251eb852a05385577e88eb1847a63f341298f2fad8fe7180c257835232d6368",
+      "status": "baseline"
+    },
+    {
+      "path": "tests/test_ui_text.cpp",
+      "priority": "P4",
+      "lines": 192,
+      "sha256": "c0f4e101787a3f1352fda9c353ccd374b2ebb99166028f9169b1d0193711f5ea",
+      "status": "baseline"
+    },
+    {
+      "path": "tests/test_video_tools.py",
+      "priority": "P4",
+      "lines": 106,
+      "sha256": "822f2fdbbf81031b5d483bc89b7e7c9992413b555a8b09f13b2f64d4b470439a",
+      "status": "baseline"
+    },
+    {
+      "path": "tests/video_flow_policy_test.cpp",
+      "priority": "P4",
+      "lines": 39,
+      "sha256": "5d04e1e3d65f2683648f3707b95f7a68c925a46cdd991c08ca2e3460f107111a",
+      "status": "baseline"
+    },
+    {
+      "path": "tests/video_frame_queue_test.cpp",
+      "priority": "P4",
+      "lines": 96,
+      "sha256": "024f242797398d538e895d1faac8026449722d0cc4d19f38776379a1acc14c1b",
+      "status": "baseline"
+    },
+    {
+      "path": "tests/video_receiver_test.cpp",
+      "priority": "P4",
+      "lines": 376,
+      "sha256": "e72989d83477bf7f9e8cdf4bcd50b3b48945cd71ceb1f8e5a1b78153fa0ca3ac",
+      "status": "baseline"
+    },
+    {
+      "path": "tests/video_stats_test.cpp",
+      "priority": "P4",
+      "lines": 244,
+      "sha256": "7c4ae832ea154e6ce407cbf3476369070e55f0adf4019b2fb3714b9ddd1962e7",
+      "status": "baseline"
+    },
+    {
+      "path": "tools/check_protocol.py",
+      "priority": "P4",
+      "lines": 184,
+      "sha256": "0985ecee40d2679b672929ce58208c8c47139274158ab53de9fc5ebddca82124",
+      "status": "baseline"
+    },
+    {
+      "path": "tools/gen_clangd_db.py",
+      "priority": "P4",
+      "lines": 84,
+      "sha256": "2ed00da430ab78a0ba935edcd4daaaf571804832c53dede3d87752b19983bb78",
+      "status": "baseline"
+    },
+    {
+      "path": "tools/hevc_udp_sender.py",
+      "priority": "P4",
+      "lines": 201,
+      "sha256": "d3ab79327e17470d9d6d4025cb9ba01b9911c6396aa88f70fb1331c005d59d92",
+      "status": "baseline"
+    },
+    {
+      "path": "tools/mock_rm_server.py",
+      "priority": "P4",
+      "lines": 2794,
+      "sha256": "d891bd0f6e66ab0b428c4f746752d8d8013eb3eb1e9275c6799fdc1d5ca1e8da",
+      "status": "baseline"
+    },
+    {
+      "path": "tools/probe_zero_copy.cpp",
+      "priority": "P4",
+      "lines": 92,
+      "sha256": "a09879bc186d99f51b0644a939c490724e3eaf092a4927e01427c097ed2a797e",
+      "status": "baseline"
+    },
+    {
+      "path": "tools/profile_video_pipeline.py",
+      "priority": "P4",
+      "lines": 256,
+      "sha256": "c85a70febcb474b96b190627eb45cfaf5128fa7e7819d5a72fe6a9cf39903284",
+      "status": "baseline"
+    },
+    {
+      "path": "tools/summarize_metrics.py",
+      "priority": "P4",
+      "lines": 69,
+      "sha256": "d29fe047f752248074ab8d91744fa92054e8d4f4fc8c5655c37ed08d918a3969",
+      "status": "baseline"
+    },
+    {
+      "path": "tools/udp_weaknet_proxy.py",
+      "priority": "P4",
+      "lines": 391,
+      "sha256": "8d885d1b640caa407364cff85efb3ebece3f16fb5d55d4ad75dd61824d2d3cb7",
+      "status": "baseline"
+    }
+  ]
+}

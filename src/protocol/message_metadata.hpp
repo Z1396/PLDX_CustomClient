@@ -13,7 +13,9 @@ namespace RoboGo::protocol {
 
 // 消息方向：上行 = Client -> Server；下行 = Server -> Client。
 enum class MessageDirection {
+    // 客户端发往服务器的上行消息。
     Upstream,
+    // 服务器推送给客户端的下行消息。
     Downstream,
 };
 
@@ -56,6 +58,7 @@ inline constexpr std::size_t kMessageMetadataCount = 32;
 
 // 方向/客户端状态的简短中文文本（供调试页与测试使用）。
 [[nodiscard]] std::string_view ToString(MessageDirection direction);
+// 返回客户端集成状态的固定中文文本；未知枚举值由实现统一兜底为“未知”。
 [[nodiscard]] std::string_view ToString(ClientUsage usage);
 
 }  // namespace RoboGo::protocol

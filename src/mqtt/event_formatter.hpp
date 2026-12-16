@@ -9,16 +9,18 @@
 #include "main_window.hpp"
 namespace RoboGo::mqtt {
 
-// 把协议 Event 的 (event_id, param) 翻译成一条人类可读的中文描述。
-// 未识别的事件返回 "未知事件: ID=.., 参数=.."，便于后续按日志补全处理。
+// 把协议 Event 的字段 1 event_id（int32，1~16 为当前已定义编号）和字段 2 param
+// （字符串，逗号分隔的参数含义随编号变化）翻译成中文描述。
+// 未识别 ID、未知参数或缺逗号时保留原始值，不做静默丢弃；返回独立字符串。
 std::string FormatEventText(const Event &event);
 
 // 事件写入日志时的级别：0 INFO / 1 WARNING / 2 ERROR。
-// 用于事件流着色：摧毁/飞镖/基地攻击/重装战亡为红色，控制权/装配/护甲等为琥珀色。
+// 本函数只映射日志级别，不决定是否弹 Toast；未列出的 ID 返回 0。
 int EventLogLevel(uint32_t event_id);
 
-// 把重要事件推进顶部提示队列（纯日志事件不会入队）。
-// 级别由 event_id 决定：0 普通 / 1 重要 / 2 危急；其余事件只写日志、不弹提示。
+// 把重要事件推进 state.event_toasts；调用方负责先完成 QoS1 去重并写系统日志。
+// Toast 级别由 event_id 决定：0 普通 / 1 重要 / 2 危急；未登记事件直接 return。
+// 队列只在写入时清理超过 6000ms 的旧项，并最多保留 6 条。
 void PushEventToast(State &state, uint32_t event_id, const std::string &text);
 
 }  // namespace RoboGo::mqtt

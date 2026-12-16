@@ -1,2 +1,14 @@
-[broker] 端口 127.0.0.1:3333 绑定失败（[Errno 98] Address already in use）。可能已有另一个 mock 在跑，请先结束它。
-[selftest] broker 监听失败
+[broker] 监听 127.0.0.1:3333，等 RoboGo 连接……
+[broker] TCP 接入 127.0.0.1:45182（等待 CONNECT）
+[broker] CONNECT clientID=selftest -> CONNACK
+[broker] SUBSCRIBE clientID=selftest topic=GameStatus QoS=0
+[broker] SUBSCRIBE clientID=selftest topic=GlobalUnitStatus QoS=0
+[broker] SUBSCRIBE clientID=selftest 共 2 项 -> SUBACK(granted=[0, 0])
+[selftest] 收到: [('GameStatus', 23), ('GlobalUnitStatus', 57)]
+[selftest] 全量下行消息 23/23 条编码+解码通过
+[uplink] 兑换17mm +50 发，-100 金币
+[uplink] 装配确认完成 难度=0 -> 模块化42mm权限=1
+[uplink] 哨兵指令 7 -> 回执成功 姿态=1 强化=False
+[selftest] 上行指令闭环通过（兑换/装配/哨兵回执）
+[selftest] 全部通过
+[broker] 断开 clientID=selftest addr=127.0.0.1:45182

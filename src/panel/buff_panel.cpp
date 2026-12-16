@@ -1,4 +1,11 @@
 // buff_panel.cpp：增益/Buff 状态面板的实现。
+//
+// 数据流：只读 State::active_buffs，以 robot_static_status 的 robot_id 过滤本车；
+// 剩余时间按 buff_left_time 减去距 update_time 的单调时钟流逝秒数估算。
+// 不变量：只显示未过期且属于本车的条目；buff_max_time 为进度条分母，
+// active_buffs 的清理与限长由 State 维护方负责，本文件不发送任何上行指令。
+// 布局：浮动无背景窗口，进度条宽度取当前内容区，高度使用 ImGui 默认帧高，
+// 整体位置和 DPI 适配由主窗口布局与 ImGui 主题负责。
 // [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -169,6 +176,7 @@ void ShowBuffPanel(const State &state) {
     if (state.active_buffs.empty()) {
         // 灰色提示文字
         ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.6f, 1.0f), "无激活的 Buff");
+        // 提前返回前结束 Buff 窗口，避免遗漏 End。
         ImGui::End();
         // 无内容可绘制
         return;
@@ -234,5 +242,6 @@ void ShowBuffPanel(const State &state) {
         ImGui::Spacing();
     }
 
+    // 结束 Buff 面板窗口；空列表提前返回的分支已在上方单独 End。
     ImGui::End();
 }

@@ -2,8 +2,10 @@
 //
 // 声明 VideoStreamReceiver 类，基于 Boost.Asio 的 UDP socket 监听图传流端口，
 // 把每一个到达的 UDP 数据报（图传帧片段）通过回调 on_receive_packet 交给下游解码管线（FFmpeg 解码 Worker）。
-// 异步模型：构造时在 io_context 上 detached 启动 receive_loop() 协程，阻塞等待 async_receive_from；
-// 接收循环与 MQTT 共用同一 IO 线程；停止时通过关闭 socket 使挂起的异步等待立即出错返回，从而干净退出。
+// 异步模型：构造时在 io_context 上 detached 启动 receive_loop() 协程，挂起等待 async_receive_from；
+// 当前应用使用独立视频 IO 上下文，接口也允许与其他服务共用执行器。
+// 停止时通过关闭 socket 促使挂起接收出错返回，但不 join，也不取消正在等待的重绑定时器。
+// 本层不解析包长、帧序号或分片；data 仅在回调内有效，下游必须自行复制后再跨线程传递。
 // 依赖：Boost.Asio（UDP + 协程）、spdlog、RoboGo::logging（网络抓包）。
 // 注意：本文件只声明接口；接收循环实现见 video_stream_receiver.cpp。
 // 头文件包含守卫：防止重复包含
@@ -46,7 +48,7 @@ namespace RoboGo::io {
          * @brief 构造接收器——尝试绑定 UDP socket，随后启动接收协程循环。
          * @note 思路：用 error_code 版本打开/绑定（端口被占用等失败只记日志、不抛异常，进程照常启动），再 co_spawn 启动 detached 的 receive_loop()
          *        ；循环内发现 socket 不可用会周期性重试绑定，因此"先开客户端后插网线/后关占端口的进程"都能自动恢复。参数 io_context：外部提供的 Asio 执行上下文（与
-         *        MQTT 等共用同一 IO 线程）；endpoint：要监听的本地地址与端口（图传默认 0.0.0.0:3334）；on_receive_packet：每收到一个 UDP 包的回调（数据指针
+         *        当前应用使用独立视频 IO 上下文，也允许外部传入其他执行器）；endpoint：本地监听地址与端口；on_receive_packet：每收到一个 UDP 数据报的回调（数据指针
          *        + 长度），通常接解码器。
          * @note 返回值：无。
          */
@@ -59,18 +61,20 @@ namespace RoboGo::io {
 
         /**
          * @brief 停止接收器。
-         * @note 思路：置 is_running=false，并关闭 socket——正在进行的 async_receive_from 会立即以错误返回，使 receive_loop 干净退出，
-         *        无需额外通知机制。
+         * @note 思路：置 is_running=false 并关闭 socket，促使挂起的 async_receive_from 以错误返回；
+         *        若协程正在定时器等待，仍需等定时器结束或 io_context 停止，本函数不 join。
          * @note 返回值：无。
          */
-        // 幂等停止：重复调用仅关闭已关闭的 socket，不会抛异常(使用 error_code 版本)
+        // 停止状态可重复设置；close 使用 error_code 版本因而不抛系统异常，但可能重复记录关闭错误。
+        // 非阻塞且不等待协程退出；若处于重绑定时等待，需等定时器结束或停止 io_context。
         void stop();
 
     // 接收循环为内部实现细节，外部只能通过构造/stop 间接驱动
     private:
         /**
-         * @brief 打开并绑定 UDP socket（全程 error_code，不抛异常）。
-         * @return true 表示 socket 已就绪可收包；false 表示绑定失败（端口被占用/权限不足等）。
+         * @brief 打开并绑定 UDP socket（open/bind 失败路径使用 error_code）。
+         * @return true 表示 socket 已就绪可收包；false 表示 open/bind 失败（端口被占用/权限不足等）。
+         * @note 成功日志中的 local_endpoint() 未使用 error_code 重载，极端失效时仍可能抛异常。
          */
         bool OpenAndBind();
 

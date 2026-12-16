@@ -1,5 +1,10 @@
 // linux_platform_backend_init.cpp：后端初始化与关闭——GLFW 窗口、Vulkan 引导、ImGui 后端、交换链尺寸同步。
 //
+// 上下游：应用启动流程经 PlatformBackend::Initialize 进入本文件；SetupVulkan 与
+// SetupVulkanWindow 提供设备、交换链和表面，随后初始化 ImGui；Shutdown 负责反向释放。
+// 关键约束：GLFW/Vulkan 早期失败要清理已创建资源；只在正尺寸且尺寸变化时重建交换链；
+// 销毁纹理必须早于 ImGui、Vulkan 设备和窗口，且销毁前等待设备空闲。
+//
 // 从 linux_platform_backend.cpp 拆出，Impl 声明见 linux_platform_backend_internal.hpp。
 #include "linux_platform_backend_internal.hpp"
 
@@ -11,19 +16,30 @@ namespace {
 // WSLg 下 GLFW 会走 Wayland，而 Wayland 不提供服务端装饰：GLFW 只画一圈浅灰边条和标题条，
 // 没有关闭按钮。检测到 WSLg 且 XWayland 可用（DISPLAY 非空）时，在 glfwInit 前强制选 X11，
 // 由 WSLg 提供正常的系统标题栏。非 WSL 环境保持 GLFW 的自动选择，不改变真实 Linux 桌面的行为。
+// 判断当前是否应在 glfwInit 前强制使用 X11；返回 true 表示处于 WSLg 且具备 XWayland 显示连接。
+/** @brief 判断 WSLg 环境是否应在 GLFW 初始化前强制使用 X11。 */
 bool ShouldForceX11ForWsl() {
+    // 读取 WSL 发行版名称，非空是 WSL 环境的判据之一。
     const char *distro = std::getenv("WSL_DISTRO_NAME");
+    // 读取 WSL 互操作套接字变量，作为发行版名称缺失时的另一项 WSL 判据。
     const char *interop = std::getenv("WSL_INTEROP");
+    // 读取 Wayland 显示变量，非空表示当前存在 Wayland 会话。
     const char *wayland = std::getenv("WAYLAND_DISPLAY");
+    // 读取 X11 显示变量，非空表示 XWayland 连接可用。
     const char *display = std::getenv("DISPLAY");
+    // 发行版名称或 WSL 互操作信息任一有效，即认为运行在 WSL 中。
     const bool is_wsl = (distro != nullptr && distro[0] != '\0')
+                        // 仅检查字符串非空，避免把已定义但为空的环境变量当成有效环境。
                         || (interop != nullptr && interop[0] != '\0');
+    // 最终要求同时存在 WSL、Wayland 和 X11 显示；普通 Wayland 桌面不会被强制切换。
     return is_wsl && wayland != nullptr && wayland[0] != '\0'
+           // DISPLAY 也必须非空，确保强制 X11 后确有可连接的 XWayland 显示服务。
            && display != nullptr && display[0] != '\0';
 }
 
 }  // namespace
 
+// 平台后端初始化实现命名空间。
 namespace RoboGo::platform {
 
     /**
@@ -31,7 +47,9 @@ namespace RoboGo::platform {
      * @note 思路：初始化 GLFW、按 DPI 缩放创建无 API 窗口，建立 Vulkan 实例/设备/表面/交换链，最后初始化 ImGui 的 GLFW/Vulkan 后端。
      */
     bool PlatformBackend::Impl::Initialize(const app::PerformanceSettings &performance) {
+        // 保存启动时的性能配置，后续交换链重建、纹理环和 GPU 计时初始化都从这里读取。
         performance_settings_ = performance;
+        // 把配置中的最小交换链图像数转换为 Vulkan 使用的无符号值。
         min_image_count_ = static_cast<uint32_t>(performance.swapchain_min_images);
         // 设置 GLFW 错误回调并初始化 GLFW 库。
         // glfwSetErrorCallback：设置 GLFW 全局错误回调函数，用于处理 GLFW 错误。如果触发错误回调，会终止程序执行。
@@ -39,6 +57,7 @@ namespace RoboGo::platform {
         glfwSetErrorCallback(GlfwErrorCallback);
         // WSLg 的 Wayland 装饰只有浅灰边条、没有关闭按钮；在 glfwInit 前把平台锁定为 X11。
         const bool force_x11 = ShouldForceX11ForWsl();
+        // 仅在 WSLg/XWayland 判定成立时设置 X11 初始化提示。
         if (force_x11) {
             // glfwInitHint：设置 GLFW 初始化提示，用于指定平台、窗口类型等。
             // GLFW_PLATFORM_X11：强制 GLFW 使用 X11 平台，而不是 Wayland。
@@ -51,7 +70,9 @@ namespace RoboGo::platform {
             // 初始化失败，终止
             return false;
         }
+        // 仅在确实强制 X11 后输出提示，便于排查 WSLg 标题栏相关问题。
         if (force_x11) {
+            // 记录本次 GLFW 平台选择及原因，不代表 Vulkan 初始化已经成功。
             SPDLOG_INFO("检测到 WSLg：已强制 GLFW 使用 X11（XWayland），恢复系统标题栏与关闭按钮");
         }
 
@@ -206,11 +227,16 @@ namespace RoboGo::platform {
         VkResult err = vkDeviceWaitIdle(device_);
         // 检查等待结果
         CheckVkResult(err);
+        // 设备空闲后销毁时间戳查询池，确保没有 GPU 命令仍引用这些查询。
         gpu_timestamps_.Destroy(device_, allocator_);
 
+        // 纹理管理器存在时先输出上传统计并释放纹理资源，再关闭 ImGui 和 Vulkan。
         if (textures_) {
+            // 记录独立提交次数及是否请求合并上传，用于比较两条视频上传路径的性能。
             SPDLOG_INFO("视频提交统计 independent_upload_submits={} merge_upload={}",
+                        // 读取实际独立 vkQueueSubmit 次数；合并上传不计入该计数。
                         textures_->independent_upload_submits(),
+                        // 输出启动配置中的合并开关，而不是运行期时间线降级后的最终状态。
                         performance_settings_.merge_upload_render);
             // 销毁动态纹理环、静态纹理与时间线信号量
             textures_->Shutdown();
@@ -285,6 +311,7 @@ namespace RoboGo::platform {
                                                   0);
             // Frames 与 FrameSemaphores 是不同数组；SemaphoreCount 可能在重建时缩小，两者都要归零。
             main_window_data_.FrameIndex = 0;
+            // 仅在配置启用 GPU 计时且查询池初始化失败时告警；Initialize 内部已处理禁用、周期无效和创建失败。
             main_window_data_.SemaphoreIndex = 0;
             // 清除重建标志
             swap_chain_rebuild_ = false;

@@ -12,15 +12,22 @@ namespace RoboGo::resource {
 
 // 图片解码失败的具体原因：调用方据此区分「资源本身为空」与「stb 解码失败」。
 enum class ImageDecodeError {
+    // 空字节：传入的编码数据长度为 0。
     EmptyBytes,
+    // stb 解码失败：数据非空但不是可解码的图片格式。
     StbDecodeFailed,
 };
 
+// 把解码错误枚举转为稳定的英文诊断文本。
 [[nodiscard]] inline constexpr const char *ToString(const ImageDecodeError error) noexcept {
+    // 按错误类别返回对应描述。
     switch (error) {
+        // 空资源字节。
         case ImageDecodeError::EmptyBytes:      return "empty resource bytes";
+        // stb 解码失败。
         case ImageDecodeError::StbDecodeFailed: return "stb decode failed";
     }
+    // 未登记枚举值兜底文案。
     return "unknown";
 }
 

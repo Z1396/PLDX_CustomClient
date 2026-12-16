@@ -66,6 +66,7 @@ inline constexpr std::uint32_t kCaptureVersion = 2;
  * @note 思路：逐字节取低 8 位并右移，依次 push，实现与平台无关的小端序列化。
  */
 template<typename Integer>
+// 以小端格式向字节缓冲追加整数。
 void append_little_endian(std::vector<std::uint8_t> &buffer, Integer value) {
     // 编译期断言：只接受整型，防止误传浮点/指针
     static_assert(std::is_integral_v<Integer>, "Integer type required");
@@ -86,6 +87,7 @@ void append_little_endian(std::vector<std::uint8_t> &buffer, Integer value) {
  * @note 思路：先序列化到临时缓冲，再整体 write，减少多次 IO 调用。
  */
 template<typename Integer>
+// 以小端格式向文件流写入整数。
 void write_little_endian(std::ofstream &stream, Integer value) {
     // 临时字节缓冲
     std::vector<std::uint8_t> buffer;

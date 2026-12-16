@@ -1,25 +1,25 @@
 Internal ctest changing into directory: /root/ACE_RM26_CustomClient/build/linux-release
 Test project /root/ACE_RM26_CustomClient/build/linux-release
       Start  1: robogo_unit
- 1/14 Test  #1: robogo_unit ......................   Passed    0.01 sec
+ 1/14 Test  #1: robogo_unit ......................   Passed    0.00 sec
       Start  2: video_stats
  2/14 Test  #2: video_stats ......................   Passed    0.00 sec
       Start  3: config_tests
  3/14 Test  #3: config_tests .....................   Passed    0.00 sec
       Start  4: metrics_writer_tests
- 4/14 Test  #4: metrics_writer_tests .............   Passed    0.01 sec
+ 4/14 Test  #4: metrics_writer_tests .............   Passed    0.00 sec
       Start  5: video_flow_policy
  5/14 Test  #5: video_flow_policy ................   Passed    0.00 sec
       Start  6: video_frame_queue
  6/14 Test  #6: video_frame_queue ................   Passed    0.00 sec
       Start  7: mqtt_message_queue
- 7/14 Test  #7: mqtt_message_queue ...............   Passed    0.03 sec
+ 7/14 Test  #7: mqtt_message_queue ...............   Passed    0.02 sec
       Start  8: present_timestamp
  8/14 Test  #8: present_timestamp ................   Passed    0.00 sec
       Start  9: video_receiver
- 9/14 Test  #9: video_receiver ...................   Passed    1.16 sec
+ 9/14 Test  #9: video_receiver ...................   Passed    0.90 sec
       Start 10: hevc_encode_matrix
-10/14 Test #10: hevc_encode_matrix ...............   Passed    6.55 sec
+10/14 Test #10: hevc_encode_matrix ...............   Passed    4.33 sec
       Start 11: rune_command
 11/14 Test #11: rune_command .....................   Passed    0.00 sec
       Start 12: p0_features
@@ -27,8 +27,8 @@ Test project /root/ACE_RM26_CustomClient/build/linux-release
       Start 13: sdk_unit
 13/14 Test #13: sdk_unit .........................   Passed    0.04 sec
       Start 14: sdk_video
-14/14 Test #14: sdk_video ........................   Passed    0.52 sec
+14/14 Test #14: sdk_video ........................   Passed    0.36 sec
 
 100% tests passed, 0 tests failed out of 14
 
-Total Test time (real) =   8.35 sec
+Total Test time (real) =   5.67 sec

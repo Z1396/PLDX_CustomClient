@@ -31,10 +31,12 @@ struct TopicRuntimeSnapshot {
 
 // 调试页所需的一帧统计快照。
 struct ProtocolRuntimeSnapshot {
+    // 与 AllMessageMetadata() 同序的 32 项快照，包含 9 条上行元数据；
+    // 上行没有下行到达记录，对应计数保持 0，元数据仍供调试页展示。
     std::array<TopicRuntimeSnapshot, protocol::kMessageMetadataCount> topics{};
-    // 未匹配到处理函数的消息累计
+    // 未匹配到处理函数且不属于“有意不订阅”的消息累计。
     std::uint64_t unknown_topic_count = 0;
-    // 最近一次未知 topic（空表示还没有）
+    // 最近一次未知 topic（空表示还没有）；只保留名字，不按 topic 建表。
     std::string last_unknown_topic;
 };
 

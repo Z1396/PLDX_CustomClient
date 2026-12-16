@@ -6,7 +6,7 @@
 // - 下行报文通过 on_receive_message 回调交给业务层（Protobuf 解析）；上行调用 publish() 发送；
 // - 连接状态以原子量 connection_state 暴露，供 UI 无锁查询。
 // 依赖：async_mqtt（MQTT 3.1.1 异步客户端）、Boost.Asio（协程执行器）、spdlog（日志）。
-// 注意：本文件只声明接口；topic 订阅列表、超时/重连常量与协程实现均位于 mqtt_client.cpp。
+// 注意：本文件只声明接口；订阅清单来自 mqtt_router，会话/重连实现位于 mqtt_client_session.cpp。
 // 头文件包含守卫：防止重复包含
 #pragma once
 
@@ -56,17 +56,18 @@ struct RoundContext;
 
         // 单条下行 topic 的订阅结果：SUBACK 返回码决定 granted_qos；-1 表示尚未收到确认。
         struct TopicSubscription {
-            std::string topic;
-            bool ok = false;
-            int granted_qos = -1;
+            std::string topic;  // 订阅清单中的 topic 名称。
+            bool ok = false;  // 仅 SUBACK 成功返回码才置 true，默认尚未确认。
+            int granted_qos = -1;  // 实际授予的 QoS 0/1/2；-1 表示尚未收到有效确认。
         };
 
         // 重连诊断快照：供日志、协议调试页与现场排障读取。
         struct ReconnectStatus {
-            std::uint32_t consecutive_failures = 0;
-            // 下一次重连的等待时长；0 表示未在等待
+            std::uint32_t consecutive_failures = 0;  // 连续失败轮数；全部订阅成功后清零，失败清理时递增。
+            // 最近一次失败计算出的退避毫秒数；成功订阅后清零，
+            // 等待结束并进入下一轮连接时仍保留，因此 0 不单独表示“未在等待”。
             std::int64_t next_retry_ms = 0;
-            std::string last_disconnect_reason;
+            std::string last_disconnect_reason;  // 最近失败阶段与错误文本；成功连接后保留历史原因，不清空。
         };
 
     // 以下成员只由本类方法(含 run 协程)访问，外部不可直接触碰
@@ -183,12 +184,14 @@ struct RoundContext;
 
         /**
          * @brief 请求停止客户端并复位状态。
-         * @note 思路：置 is_running=false（run() 循环据此退出），并把连接状态复位为 Idle。
-         * @note 关闭时机：run() 退出时**不**自己 close，只复位状态；每一轮的断开由 ConnectOnce / CleanupAndBackoff
-         *       里的 async_close 负责，最后兜底是 active_client 析构时释放 socket。
+         * @note 思路：置 is_running=false（run() 循环据此退出），并把连接状态立即复位为 Idle。
+         * @note 非阻塞且幂等：不 join，不主动 close，也不保证唤醒 recv/退避定时器。
+         *       每轮断开由 ConnectOnce 的 DISCONNECT/CLOSE 和 CleanupAndBackoff 的指针清理推进；
+         *       round.client 与发布协程的 shared_ptr 会继续影响连接对象和 socket 的寿命。
+         *       析构前必须停止 io_context 并确保捕获 this 的 detached run() 已退出。
          * @note 返回值：无。
          */
-        // 非阻塞：只置标志，实际关连由 run() 协程在下一检查点完成
+        // 非阻塞：只置标志，实际连接清理由 run() 协程在后续检查点推进
         void stop();
 
     // 主循环属于内部实现，外部只能通过上面的配置接口间接驱动
@@ -196,7 +199,7 @@ struct RoundContext;
         /**
          * @brief 连接/订阅/收消息的主协程循环（核心异步状态机）。
          * @note 思路：在 is_running 下反复循环——每次取 endpoint 快照，若地址/ID 变化或连接失败则重建 client 对象；依次完成 底层握手→connect→subscribe→recv
-         *        循环；在握手/连接/订阅各阶段后都检查参数是否变更，变更则关闭并重连；任意异常捕获后置 Failed 并等待 mqtt_reconnect_delay 重连。
+         *        循环；在握手/连接/订阅各阶段后都检查参数是否变更，变更则关闭并重连；异常捕获后置 Failed，并由 CleanupAndBackoff 按 100ms 起、翻倍、上限 5s 的退避重连。
          *        超时保护只有一处：PINGRESP 的接收超时（mqtt_operation_timeout，5 秒），连不上就靠 async_mqtt 自身报错；
          *        并没有一个"把所有网络操作都包一层超时"的包装器。
          * @note 参数：无（使用类成员）。
@@ -205,9 +208,9 @@ struct RoundContext;
         // 连接/订阅/收消息的主协程循环
         boost::asio::awaitable<void> run();
 
-        // [run-split] 把原来近 300 行的循环体纯提取为三段，控制流语义完全不变：
-        // ConnectOnce 内的 co_return 对应原来的 continue（跳过清理与退避）；
-        // 只有走完整轮或落入 catch 时才会调用 CleanupAndBackoff。
+        // 会话实现分为三段：ConnectOnce、ReceiveLoop、CleanupAndBackoff。
+        // ConnectOnce 内的 co_return 只结束本轮并回到 run()，不是退出整个 run()；
+        // run() 在每轮之后都会调用 CleanupAndBackoff，由 need_reconnect 决定是否退避。
         // 一轮：快照→握手→连接→订阅→收包→断开
         boost::asio::awaitable<void> ConnectOnce(RoundContext &round);
         // 内层收包循环
@@ -217,7 +220,7 @@ struct RoundContext;
 
         // 判断 endpoint 是否在本轮快照之后被改动过（等价于原 run() 里的 is_endpoint_updated 闭包）。
         [[nodiscard]] bool EndpointChangedSince(const std::uint64_t snapshot) const noexcept {
-            return endpoint_revision.load(std::memory_order_acquire) != snapshot;
+            return endpoint_revision.load(std::memory_order_acquire) != snapshot;  // 比较当前地址代际与本轮快照；不等即说明主线程更新过 endpoint。
         }
 
     // ---- 上行发送接口 ----

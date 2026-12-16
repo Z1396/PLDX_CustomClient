@@ -25,7 +25,9 @@ inline constexpr int64_t kMouseDeltaFixedScale = 1024;
 // 取值：左键 bit0、右键 bit1、中键 bit2，其余位保留。
 // 注意：协议里是三个独立 bool，发布时按位拆开分别 set_*_button_down。
 inline constexpr uint32_t kButtonLeft = 1u << 0;
+// 右键位（bit1）。
 inline constexpr uint32_t kButtonRight = 1u << 1;
+// 中键位（bit2）。
 inline constexpr uint32_t kButtonMid = 1u << 2;
 
 // 外接手柄输入看门狗超时（steady_clock 纳秒，500ms）。
@@ -43,8 +45,11 @@ inline constexpr int64_t kControlWatchdogTimeoutNs = 300'000'000;
  * @brief 取当前单调时钟的纳秒计数（看门狗用）。
  */
 inline int64_t NowSteadyNs() {
+    // 取当前单调时钟时刻并转换为纳秒计数。
     return std::chrono::duration_cast<std::chrono::nanoseconds>(
+                   // 取单调时钟当前时刻的纳秒部分。
                    std::chrono::steady_clock::now().time_since_epoch())
+            // 提取纳秒整数部分作为返回值。
             .count();
 }
 

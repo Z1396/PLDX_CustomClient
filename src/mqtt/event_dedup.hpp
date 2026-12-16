@@ -16,26 +16,41 @@
 
 namespace RoboGo::mqtt {
 
+// 固定容量环形去重器；非线程安全，约定仅由主线程的 Event handler 调用。
 class EventDeduplicator {
+// 公共接口：去重查询与状态维护。
 public:
+    // 以下类型与常量定义去重时钟、容量和窗口，接口均不依赖具体系统墙钟。
+    // 使用单调时钟，避免系统时间跳变影响 1 秒去重窗口。
     using Clock = std::chrono::steady_clock;
+    // 与 Clock 配套的时间点类型，测试可注入任意时刻。
     using TimePoint = Clock::time_point;
 
+    // 最多保存 16 个最近处理的 payload；写满后覆盖最旧槽位。
     static constexpr std::size_t kCapacity = 16;
+    // 相同 payload 的去重窗口为 1 秒，窗口边界（<=）仍视为重复。
     static constexpr auto kWindow = std::chrono::seconds(1);
 
-    // 返回 true 表示应当处理；false 表示窗口内收到完全相同的 payload（重投）。
+    // 返回 true 表示应当处理并记录本次 payload；false 表示窗口内完全相同的重投。
     bool ShouldProcess(std::string_view payload, TimePoint now);
 
+    // 清空全部槽位与环形游标；换局或重新登录时可用来避免跨会话误判。
     void Reset();
 
+// 内部状态：最近一次事件 key 与时间戳。
 private:
+    // 单个环形槽位；used=false 时 payload/at 不参与比较。
     struct Entry {
+        // 已处理事件的完整 protobuf 原始字节，而非仅 event_id。
         std::string payload;
+        // 首次允许处理（写入）该 payload 的单调时钟时刻。
         TimePoint at{};
+        // 槽位是否已写入有效记录。
         bool used = false;
     };
+    // 固定数组不动态扩容；过期项不会主动清理，只在比较时按时间窗口忽略。
     std::array<Entry, kCapacity> entries_{};
+    // 下一次写入的槽位下标，取值始终在 [0, kCapacity)。
     std::size_t next_ = 0;
 };
 

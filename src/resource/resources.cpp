@@ -137,8 +137,11 @@ std::expected<DecodedImage, ImageDecodeError> LoadEmbeddedMapImage() {
  * @note 思路：与底图相同，只是换一份内嵌数组；图像本身带 alpha，地面区域完全透明。
  */
 std::expected<DecodedImage, ImageDecodeError> LoadEmbeddedMapTerrainImage() {
+    // 读取内嵌地形分层 PNG 数据。
     return LoadEmbeddedImage(
+            // 参数续行：内嵌数据指针与长度。
             std::span<const uint8_t>(embedded_map_terrain_png_data, static_cast<std::size_t>(embedded_map_terrain_png_data_len)),
+            // 参数续行：资源标签文本。
             "内嵌地形分层");
 }
 

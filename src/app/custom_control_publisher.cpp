@@ -1,5 +1,9 @@
+// custom_control_publisher.cpp：CustomControl 敌方血量透传包的映射、节流发送与业务变化日志。
+// 上游：主线程 State 中的 RobotStaticStatus/GlobalUnitStatus，以及发布时机；下游：MqttClient 的 CustomControl topic。
+// 线程模型：仅由应用主循环/主线程调用，函数内静态计数器、上次载荷与日志计数无需加锁。
+// 协议不变量：包格式必须与电控约定一致；血量按双方数组对半切分并钳位到 uint16，计数器回绕用于判断新鲜度。
+// 待确认：文件头所述“5 个 uint16 小端血量槽 + 2 字节保留 + 1 字节调试计数”与实际 payload 布局的对应细节需作者确认。
 // 自定义控制包（CustomControl）下发实现。
-//
 // 这 13 字节是客户端与机器人电控之间的私有约定：5 个 uint16 小端血量槽 + 2 字节保留 + 1 字节调试计数。
 // 任何格式改动都必须与电控同步，否则机器人端会读错位。
 //
@@ -45,11 +49,13 @@ void RefreshCustomControlPayload(State &state) {
     // 前置校验：缺少【机器人静态信息】或者【全局战场状态】，没有敌方血量数据源，直接跳过本次刷新
     // 这两个快照必须同时就绪，否则无法正确解析、映射敌方血量
     if (!state.robot_static_status.has_value() || !state.global_unit_status.has_value()) {
+        // 静态身份或全局血量快照缺失：没有可靠数据源，跳过本次发送。
         return;
     }
 
     // 拿到protobuf里repeated数组 robot_health：顺序【己方机器人血量 + 对方机器人血量】拼接
     const auto &robot_health = state.global_unit_status->robot_health();
+    // 保存数组长度，后续需要据此判断协议版本、半区长度和旧协议槽位是否完整。
     const auto robot_health_size = robot_health.size();
     // 对半切分：前半段 = 己方，后半段 = 敌方
     const auto half_robot_health_size = robot_health_size / 2;
@@ -66,6 +72,7 @@ void RefreshCustomControlPayload(State &state) {
     // 零初始化，默认全部填0
     std::array<uint16_t, kCustomControlRobotCount> enemy_health{};
 
+    // 半区恰有 4 项：按 2027 的 1/3/4/7 顺序映射到私有 5 槽载荷。
     if (half_robot_health_size == 4) {
         // ====================== 2027 新版协议分支 ======================
         // robot_health后半段敌方顺序：下标0→1号重装、1→3号步兵、2→4号步兵、3→7号哨兵
@@ -76,25 +83,33 @@ void RefreshCustomControlPayload(State &state) {
         // enemy_health[3] → 步兵4(4号)
         // enemy_health[4] → 哨兵(7号)
         constexpr int kEnemySlotFromIndex[4] = {0, 2, 3, 4};
+        // 遍历新版协议敌方的四个血量项，逐个映射到载荷槽位。
         for (int k = 0; k < 4; k++) {
             // half_robot_health_size + k：取后半段敌方血量
             // 血量原始类型是uint32，下行包只用2字节uint16，所以上限钳位到65535，防止溢出截断负数
             const uint16_t hp = static_cast<uint16_t>(
+                // 参数续行：敌方编号换算与血量钳制。
                 std::min(robot_health[half_robot_health_size + k], uint32_t{65535}));
             // 映射到输出数组对应的槽位
             enemy_health[kEnemySlotFromIndex[k]] = hp;
         }
         // 2 号是协议保留位，该槽位固定填0
         enemy_health[1] = 0;
+    // 非 4 项但总长度足以提供连续 5 个敌方槽位：走旧版顺序映射兼容分支。
     } else if (robot_health_size >= half_robot_health_size + static_cast<int>(kCustomControlRobotCount)) {
         // ====================== 旧协议容错分支 ======================
         // 旧协议每方≥5台机器人，直接按顺序依次取敌方5台血量，一一对应填入enemy_health
         for (size_t k = 0; k < kCustomControlRobotCount; k++) {
+            // 计算当前旧协议槽位在敌方半区中的下标。
             const int enemy_index = half_robot_health_size + static_cast<int>(k);
+            // 读取并钳位旧协议血量，再转换为载荷使用的 16 位值。
             const uint16_t hp = static_cast<uint16_t>(
+                // 参数续行：敌方血量钳制到 65535。
                 std::min(robot_health[enemy_index], uint32_t{65535}));
+            // 旧协议按原顺序写入第 k 个载荷槽。
             enemy_health[k] = hp;
         }
+    // 长度既不符合新版 4 项，也不足以读取旧版 5 项。
     } else {
         // 既不是2027的4台模式，长度又不够旧协议5台，协议版本无法识别，放弃刷新
         return;
@@ -119,27 +134,38 @@ void RefreshCustomControlPayload(State &state) {
 
     // 载荷长度变了直接判定为变更（协议改动）
     bool payload_changed = last_logged_payload.size() != data.size();
+    // 只有长度相同才需要逐字节比较；长度不同已可判定业务载荷变化。
     if (!payload_changed) {
         // 长度相同，逐字节对比
         for (std::size_t index = 0; index < data.size(); ++index) {
             // 跳过计数器字节，这个字节每包自增，不算业务变化
             if (index == kCustomControlDebugCounterOffset) {
+                // 调试计数器每包变化但不属于业务血量，比较时跳过该字节。
                 continue;
             }
+            // 发现任一非计数器字节不同：标记业务载荷已变化。
             if (data[index] != last_logged_payload[index]) {
+                // 置位变化标志，供循环结束后的日志分支使用。
                 payload_changed = true;
+                // 已确认变化，停止继续比较剩余字节。
                 break;
             }
         }
     }
 
+    // 业务载荷变化（或长度变化）时输出一次 INFO，避免每包刷日志。
     if (payload_changed) {
         // 业务数据发生变化：打印日志，更新缓存，清零跳过计数
         SPDLOG_INFO("CustomControl 载荷更新: 重装={} 保留={} 步兵3={} 步兵4={} 哨兵={} 省略={}",
+                    // 日志参数：五项敌方血量。
                     enemy_health[0], enemy_health[1], enemy_health[2], enemy_health[3], enemy_health[4],
+                    // 日志参数：未变化跳过计数。
                     unchanged_skips);
+        // 缓存本次完整载荷，作为下次业务变化比较的基准。
         last_logged_payload.assign(data.begin(), data.end());
+        // 已打印变化，连续无变化包计数清零。
         unchanged_skips = 0;
+    // 非变化分支：本包不打印 INFO。
     } else {
         // 业务数据完全没变：跳过打印，计数累加，防止日志刷屏淹没ERROR
         ++unchanged_skips;

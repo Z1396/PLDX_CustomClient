@@ -1,4 +1,9 @@
 // start_panel_common.cpp：开局面板共用的按钮、输入与经济反馈计算。
+//
+// 数据流：读取经济、比赛倒计时、Buff、复活和飞镖同步状态，生成 ButtonFeedback；
+// 调用方只负责按 disabled_reason 禁用按钮并显示 valid_tooltip，本文件不发送指令。
+// 不变量：缺少必要同步数据时一律禁用，不猜测价格或状态；经济不足、输入非法、
+// 区域 Buff 不匹配和协议前置条件未满足均给出明确原因。
 
 // [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include "imgui.h"
@@ -68,44 +73,46 @@ using RoboGo::app::robot_registry::kLoginRobotIds;
  *        ，而那条消息要等 MQTT 连上并推送后才有——开局那一刻拿不到身份，装配浮层、哨兵面板这类"按身份决定可见性"的功能就会在最需要的时候失效。登录动作本身就知道身份，这里存一份，
  *        作为服务器消息到达前的兜底。
  */
-using RoboGo::panel::detail::GetCurrentRobotId;
-using RoboGo::panel::detail::IsOneOf;
-using RoboGo::panel::detail::AssemblyPanelState;
-using RoboGo::panel::detail::GetAssemblyPanelState;
-using RoboGo::panel::detail::logged_in_robot_id;
-using RoboGo::panel::detail::StartPanelVisibility;
-using RoboGo::panel::detail::ButtonFeedback;
-using RoboGo::panel::detail::TeamRobotSelectionState;
-using RoboGo::panel::detail::MqttServerAddressState;
-using RoboGo::panel::detail::AmmoPanelState;
-using RoboGo::panel::detail::DartPanelState;
-using RoboGo::panel::detail::PerformancePanelState;
-using RoboGo::panel::detail::kPrimaryButtonStyle;
-using RoboGo::panel::detail::kCompactOptionButtonStyle;
-using RoboGo::panel::detail::kSelectedRedRobotButtonStyle;
-using RoboGo::panel::detail::kSelectedBlueRobotButtonStyle;
-using RoboGo::panel::detail::kSelectedRedTeamButtonStyle;
-using RoboGo::panel::detail::kSelectedBlueTeamButtonStyle;
-using RoboGo::panel::detail::kAssemblyButtonStyle;
-using RoboGo::panel::detail::kRecoverButtonStyle;
-using RoboGo::panel::detail::kReviveButtonStyle;
-using RoboGo::panel::detail::kMarkerButtonStyle;
-using RoboGo::panel::detail::kDartButtonStyle;
-using RoboGo::panel::detail::kEnterGameButtonStyle;
-using RoboGo::panel::detail::kLogoutButtonStyle;
-using RoboGo::panel::detail::kPrimaryActionButtonHeight;
-using RoboGo::panel::detail::kMouseSensitivityTopGap;
-using RoboGo::panel::detail::ShowTeamRobotSelection;
-using RoboGo::panel::detail::ApplyDevAutoLogin;
-using RoboGo::panel::detail::SubmitLoginSelection;
-using RoboGo::panel::detail::GetAmmoPanelState;
-using RoboGo::panel::detail::GetDartPanelState;
-using RoboGo::panel::detail::GetPerformancePanelState;
-using RoboGo::panel::detail::SendPerformanceSelection;
-using RoboGo::panel::detail::ShowLabeledRadioPair;
+using RoboGo::panel::detail::GetCurrentRobotId;  // 引用开局内部共享声明。
+using RoboGo::panel::detail::IsOneOf;  // 判断编号是否命中兵种白名单。
+using RoboGo::panel::detail::AssemblyPanelState;  // 装配难度输入状态类型。
+using RoboGo::panel::detail::GetAssemblyPanelState;  // 取得进程级装配输入状态。
+using RoboGo::panel::detail::logged_in_robot_id;  // 登录时记录的本车编号兜底值。
+using RoboGo::panel::detail::StartPanelVisibility;  // 各兵种功能面板的可见性集合。
+using RoboGo::panel::detail::ButtonFeedback;  // 按钮可用提示与禁用原因。
+using RoboGo::panel::detail::TeamRobotSelectionState;  // 队伍与身份选择状态类型。
+using RoboGo::panel::detail::MqttServerAddressState;  // MQTT 地址输入及错误状态类型。
+using RoboGo::panel::detail::AmmoPanelState;  // 弹药输入状态类型。
+using RoboGo::panel::detail::DartPanelState;  // 飞镖目标与闸门状态类型。
+using RoboGo::panel::detail::PerformancePanelState;  // 性能选项及远端同步状态类型。
+using RoboGo::panel::detail::kPrimaryButtonStyle;  // 通用主按钮视觉样式。
+using RoboGo::panel::detail::kCompactOptionButtonStyle;  // 未选中的紧凑选项按钮样式。
+using RoboGo::panel::detail::kSelectedRedRobotButtonStyle;  // 红方身份按钮选中样式。
+using RoboGo::panel::detail::kSelectedBlueRobotButtonStyle;  // 蓝方身份按钮选中样式。
+using RoboGo::panel::detail::kSelectedRedTeamButtonStyle;  // 红方队伍按钮选中样式。
+using RoboGo::panel::detail::kSelectedBlueTeamButtonStyle;  // 蓝方队伍按钮选中样式。
+using RoboGo::panel::detail::kAssemblyButtonStyle;  // 装配操作按钮样式。
+using RoboGo::panel::detail::kRecoverButtonStyle;  // 回血操作按钮样式。
+using RoboGo::panel::detail::kReviveButtonStyle;  // 复活操作按钮样式。
+using RoboGo::panel::detail::kMarkerButtonStyle;  // 地图标记按钮样式。
+using RoboGo::panel::detail::kDartButtonStyle;  // 飞镖操作按钮样式。
+using RoboGo::panel::detail::kEnterGameButtonStyle;  // 进入比赛与登录主按钮样式。
+using RoboGo::panel::detail::kLogoutButtonStyle;  // 退出登录危险操作样式。
+using RoboGo::panel::detail::kPrimaryActionButtonHeight;  // 主操作按钮的基准高度。
+using RoboGo::panel::detail::kMouseSensitivityTopGap;  // 灵敏度行上方的基准间距。
+using RoboGo::panel::detail::ShowTeamRobotSelection;  // 绘制登录表单或已登录信息区。
+using RoboGo::panel::detail::ApplyDevAutoLogin;  // 执行仅开发环境启用的自动登录。
+using RoboGo::panel::detail::SubmitLoginSelection;  // 校验地址并提交登录身份和连接参数。
+using RoboGo::panel::detail::GetAmmoPanelState;  // 取得弹药输入的共享状态。
+using RoboGo::panel::detail::GetDartPanelState;  // 取得并同步飞镖面板状态。
+using RoboGo::panel::detail::GetPerformancePanelState;  // 取得并同步性能选择状态。
+using RoboGo::panel::detail::SendPerformanceSelection;  // 发送性能选择并抑制短时远端回流。
+using RoboGo::panel::detail::ShowLabeledRadioPair;  // 绘制带固定横坐标的双单选选项。
 
+// 开局各子面板共享的内部实现命名空间。
 namespace RoboGo::panel::detail {
 
+// Buff 协议类型 6：可兑换允许发弹量，也用于判断是否处于补给区。
 constexpr uint32_t kAmmoExchangeBuffType = 6;
 
 /**
@@ -116,24 +123,28 @@ constexpr uint32_t kAmmoExchangeBuffType = 6;
 bool HasActiveBuff(const State &state, uint32_t buff_type) {
     // 取当前 robot_id
     const uint32_t current_robot_id = GetCurrentRobotId(state);
+    // 判断 Buff 绑定编号是否覆盖当前机器人。
     const auto belongs_to_us = [current_robot_id](uint32_t buff_robot_id) {
         // 区域型 Buff：不绑定具体机器人
         if (buff_robot_id == 0) {
+            // 0 表示区域效果，所有本车都可使用。
             return true;
         }
         // 未登录时无法判断归属
         if (current_robot_id == 0) {
+            // 非区域 Buff 在身份未知时不能认定属于本车。
             return false;
         }
         // 精确匹配
         return buff_robot_id == current_robot_id
-               // 红蓝编号混用兜底
+               // 红蓝编号混用兜底：比较后两位，例如 3 与 103。
                || (buff_robot_id % 100) == (current_robot_id % 100);
     };
     // 遍历当前生效的 Buff 列表，是否存在"属于我方且该类型"的激活 Buff。
     return std::ranges::any_of(state.active_buffs, [buff_type, &belongs_to_us](const BuffWithTimestamp &buff_entry) {
+        // 同时满足协议类型与归属规则才算命中，时间戳过滤由 State 维护方负责。
         return buff_entry.buff.buff_type() == buff_type && belongs_to_us(buff_entry.buff.robot_id());
-    });
+    });  // 结束 any_of 遍历与匿名 lambda。
 }
 
 /**
@@ -166,6 +177,7 @@ bool ButtonWithTooltip(const char *label, const std::string &valid_tooltip, cons
     ImGui::BeginDisabled(disable_reason != nullptr);
     // 渲染按钮并记录本次点击
     bool is_clicked = ImGui::Button(label);
+    // 结束禁用状态；必须与 BeginDisabled 成对执行。
     ImGui::EndDisabled();
     // 鼠标悬停在该按钮上
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {

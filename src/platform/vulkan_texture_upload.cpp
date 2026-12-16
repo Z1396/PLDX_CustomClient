@@ -2,6 +2,10 @@
 //
 // 从 vulkan_texture.cpp 拆出；VulkanTextureManagerImpl 的声明见 vulkan_texture_internal.hpp，
 // 其余生命周期/描述符逻辑仍在 vulkan_texture.cpp。
+//
+// 上下游：静态纹理与动态视频环都调用本文件创建图像；成功后交由描述符登记和渲染采样。
+// 关键约束：宽高与 RGBA 数据由调用方保证；临时 staging、命令缓冲、围栏必须在返回前释放，
+// 任一创建失败都要回收本次已建立的图像、视图和设备内存。
 #include "platform/vulkan_texture_internal.hpp"
 
 // memcpy：暂存缓冲写入像素
@@ -153,19 +157,31 @@ bool VulkanTextureManagerImpl::CreateVulkanImage(const uint8_t *data, const int 
     staging_alloc_info.allocationSize = staging_memory_requirements.size;
     // 优先 coherent；否则映射写入后必须显式 flush，不能依赖 vkUnmapMemory 保证可见性。
     uint32_t staging_memory_type = FindMemoryType(
+            // 在资源允许的内存类型中优先查找主机可见且主机一致的类型。
             staging_memory_requirements.memoryTypeBits,
+            // HOST_VISIBLE 允许 CPU 映射，HOST_COHERENT 避免每次写入后显式 flush。
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    // 默认无需 flush；只有回退到非 coherent 内存时才置位。
     bool staging_needs_flush = false;
+    // 没有同时满足 HOST_VISIBLE 与 HOST_COHERENT 的类型时进入回退。
     if (staging_memory_type == static_cast<uint32_t>(-1)) {
+        // 第二次只要求 HOST_VISIBLE，扩大可选择的内存类型范围。
         staging_memory_type = FindMemoryType(staging_memory_requirements.memoryTypeBits,
+                                             // 仍然受 staging 缓冲的 memoryTypeBits 限制，不能选择不兼容的内存。
                                              VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
+        // 标记该内存不保证自动可见，CPU 写入后必须调用 flush。
         staging_needs_flush = true;
     }
+    // 连仅 HOST_VISIBLE 的类型都不存在时无法创建可映射 staging。
     if (staging_memory_type == static_cast<uint32_t>(-1)) {
+        // 销毁尚未分配内存的临时缓冲，避免泄漏 VkBuffer。
         vkDestroyBuffer(device_, staging_buffer, allocator_);
+        // 回收本次已创建的图像、视图和设备显存。
         DestroyVulkanTexture(texture);
+        // 返回失败，调用方不得使用 texture 中可能残留的句柄。
         return false;
     }
+    // 把最终选定的暂存内存类型索引写入分配信息。
     staging_alloc_info.memoryTypeIndex = staging_memory_type;
 
     // 暂存缓冲的显存句柄
@@ -202,12 +218,19 @@ bool VulkanTextureManagerImpl::CreateVulkanImage(const uint8_t *data, const int 
     }
     // 把 RGBA 像素拷入暂存缓冲
     memcpy(mapped_data, data, static_cast<size_t>(width) * static_cast<size_t>(height) * 4u);
+    // 仅在非 coherent 内存路径执行显式缓存刷新。
     if (staging_needs_flush) {
+        // 映射内存范围描述先零初始化。
         VkMappedMemoryRange range{};
+        // 填写映射内存范围结构类型。
         range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
+        // 指定需要刷新的 staging 显存。
         range.memory = staging_memory;
+        // 从映射区域起始偏移开始刷新。
         range.offset = 0;
+        // 刷新整个内存分配，避免只刷新部分像素造成可见性不完整。
         range.size = VK_WHOLE_SIZE;
+        // 提交 CPU 缓存刷新；返回值未检查，需作者确认驱动失败时的处理。
         vkFlushMappedMemoryRanges(device_, 1, &range);
     }
     // 取消映射（flush 后数据对设备可见）
@@ -330,6 +353,7 @@ bool VulkanTextureManagerImpl::CreateVulkanImage(const uint8_t *data, const int 
                          // 1 个图像内存屏障
                          1, &barrier);
 
+    // 结束一次性上传命令缓冲的录制；返回值未检查，失败仍会继续提交，需作者确认。
     vkEndCommandBuffer(command_buffer);
 
     // 提交信息（清零）

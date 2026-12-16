@@ -1,3 +1,8 @@
+// robot_registry.hpp：机器人 ID、雷达槽位、基础血量与展示名称的集中常量表。
+// 上游：协议 robot_id 与雷达机器人数组；下游：登录面板、指挥台、地图、血量条和事件日志。
+// 线程模型：全部为 inline constexpr 或纯函数，只读共享常量，可在任意线程使用。
+// 不变量：阵营约定为红方 1~99、蓝方 = 红方 +100；具体届次的槽位映射必须与协议一致。
+// 注意：12 槽位雷达表仅为旧版/模拟器兼容，2027 标准比赛使用 8 槽位表。
 // 头文件包含守卫：防止重复包含
 #pragma once
 // 说明：集中 RoboMaster 2027 客户端涉及的"机器人枚举 / 槽位 ID"常量，
@@ -17,7 +22,6 @@ namespace RoboGo::app::robot_registry {
 
 // 登录面板机器人 ID 表：[队伍][机器人序号] -> 实际 robot_id（蓝队为红队 +100）。
 // 下标：0=重装 / 1=3号步兵 / 2=4号步兵 / 3=指挥手（2027 规则：指挥手登空中系统槽位 6）。
-//
 // 【为什么是 6 而不是原来的 8】
 // 2027 赛季把「自定义控制器」和「客户端」合并为「自定义终端」，操作间里每台设备只留 1 个 RJ45
 // 接自定义终端。指挥手要在同一屏里同时控制机库、飞镖、哨兵，就必须选一个能打通全部链路的槽位：
@@ -31,7 +35,6 @@ namespace RoboGo::app::robot_registry {
 //   - 8 号在协议里是飞镖系统，登 8 时 CustomControl 只会落到飞镖系统，机库照样收不到。
 // 结论：6 是唯一能同时覆盖机库 + 飞镖 + 哨兵三个子系统的槽位。0x0302 / 0x0306 / 0x0309 已于
 // 2027 删除，旧的多 ID 切换玩法不再需要。
-//
 // 【自定义通道的容量（2027 通信协议 V1.0.0）】
 //   终端 → 机器人：CustomControl，图传 0x0311，data 上限 60 字节（2026 是 30，2027 翻倍）；
 //   机器人 → 终端：CustomByteBlock，图传 0x0310，data 上限 300 字节 / 50Hz / 单帧 2.4 kbit。
@@ -42,6 +45,7 @@ inline constexpr std::array<std::array<int, 4>, 2> kLoginRobotIds = {{
     {1, 3, 4, 6},
     // 蓝队：同上，robot_id 统一加 100
     {101, 103, 104, 106},
+// 登录身份表结束：阵营行与四个登录槽位一一对应。
 }};
 
 // 雷达 12 槽位兼容表（含保留位 2/102、空中系统 6/106），两种排序：红方在前 / 蓝方在前。
@@ -51,6 +55,7 @@ inline constexpr std::array<std::array<int, 4>, 2> kLoginRobotIds = {{
 inline constexpr std::array<uint32_t, 12> kRadarRobotIdsRedFirst = {
     // 红方 1/2/3/4/6/7 + 蓝方 101/102/103/104/106/107
     1, 2, 3, 4, 6, 7, 101, 102, 103, 104, 106, 107};
+// 蓝方在前的 12 槽位兼容表。
 inline constexpr std::array<uint32_t, 12> kRadarRobotIdsBlueFirst = {
     // 蓝方 101/102/103/104/106/107 + 红方 1/2/3/4/6/7
     101, 102, 103, 104, 106, 107, 1, 2, 3, 4, 6, 7};
@@ -59,6 +64,7 @@ inline constexpr std::array<uint32_t, 12> kRadarRobotIdsBlueFirst = {
 inline constexpr std::array<uint32_t, 8> kRadarRobotIdsRedFirst8 = {
     // 红方 1/3/4/7 + 蓝方 101/103/104/107
     1, 3, 4, 7, 101, 103, 104, 107};
+// 蓝方在前的 8 槽位标准表。
 inline constexpr std::array<uint32_t, 8> kRadarRobotIdsBlueFirst8 = {
     // 蓝方 101/103/104/107 + 红方 1/3/4/7
     101, 103, 104, 107, 1, 3, 4, 7};
@@ -111,11 +117,20 @@ inline constexpr std::array<uint32_t, 9> kRobotTypeBaseMaxHp = {
     0,
 };
 
-// 重装最大血量随己方科技核心等级提升；敌方科技等级不可见，只能用观测到的最大值。
+/**
+ * @brief 根据科技核心等级返回重装基础最大血量的显示兜底值。
+ * @param tech_level 科技核心等级；0 或未知等级按基础值处理。
+ * @return 对应等级的重装最大血量。
+ * @note 敌方科技等级不可见时，调用方应结合观测到的最大血量，而不是假定该等级。
+ */
 inline constexpr uint32_t HeavyMaxHpForTechLevel(const uint32_t tech_level) {
+    // 科技等级 3 及以上：重装最大血量 600。
     if (tech_level >= 3) return 600;
+    // 科技等级 2：重装最大血量 500。
     if (tech_level == 2) return 500;
+    // 科技等级 1：重装最大血量 450。
     if (tech_level == 1) return 450;
+    // 0 级或未知等级：使用基础最大血量 400。
     return 400;
 }
 
@@ -124,21 +139,35 @@ inline constexpr uint32_t HeavyMaxHpForTechLevel(const uint32_t tech_level) {
 //   standalone —— 指挥台卡片 / 登录身份按钮（如 "3号步兵"）
 //   log_suffix —— 日志与事件文案（如 "红方步兵3"）
 struct RobotTypeInfo {
+    // 顶部状态栏使用的短兵种名。
     const char *slot_name;
+    // 独立卡片/登录按钮使用的完整名称。
     const char *standalone;
+    // 日志与事件文案中的兵种称呼。
     const char *log_suffix;
 };
 
+// 下标与兵种编号一一对应的展示名表。
 inline constexpr std::array<RobotTypeInfo, 9> kRobotTypes = {{
+        // 编号 1：重装。
         {"重装", "重装", "重装"},
+        // 编号 2：保留位。
         {"保留", "保留位", "保留位"},
+        // 编号 3：3 号步兵。
         {"步兵", "3号步兵", "步兵3"},
+        // 编号 4：4 号步兵。
         {"步兵", "4号步兵", "步兵4"},
+        // 编号 5：旧版 5 号步兵；2027 已废弃，名称仅用于兼容显示。
         {"步兵", "5号步兵", "步兵5"},
+        // 编号 6：空中系统。
         {"空中系统", "空中系统", "空中系统"},
+        // 编号 7：哨兵。
         {"哨兵", "哨兵", "哨兵"},
+        // 编号 8：飞镖系统。
         {"飞镖", "飞镖", "飞镖"},
+        // 编号 9：雷达。
         {"雷达", "雷达", "雷达"},
+// 名称表结束；新增编号时需同步核对血量表和协议映射。
 }};
 
 // 把协议里的 robot_id 文本（如 "1" / "101" / "11"）翻译成日志用短名：

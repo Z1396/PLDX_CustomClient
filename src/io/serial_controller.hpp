@@ -44,6 +44,7 @@ namespace RoboGo::io {
  * @brief RS232 串口控制器：异步读取 + 自动重连 + 帧解析。
  */
 class SerialController {
+    // 公开生命周期、状态查询、统计和原始日志接口。
 public:
     // 收到一帧完整数据时的回调（在 IO 线程执行，回调里不要做耗时操作）。
     using FrameHandler = std::function<void(const referee::Frame &)>;
@@ -56,10 +57,14 @@ public:
      * @param on_frame 收到完整帧时的回调。
      */
     SerialController(boost::asio::io_context &io_context,
+                     // 参数续行：串口设备名。
                      std::string port_name,
+                     // 参数续行：波特率。
                      int baud_rate,
+                     // 参数续行：帧回调。
                      FrameHandler on_frame);
 
+    /** @brief 析构时调用 Stop，取消定时器并关闭端口。 */
     // 析构时确保端口关闭
     ~SerialController();
 
@@ -78,12 +83,28 @@ public:
      */
     void Stop();
 
+    /**
+     * @brief 查询控制器是否已启用。
+     * @return true 表示已启动，包含端口断开后的重连等待期。
+     */
     // 是否处于"已启用"状态（含重连等待中）
     [[nodiscard]] bool IsRunning() const;
+    /**
+     * @brief 查询串口句柄是否处于打开状态。
+     * @return true 仅表示当前端口已打开，不代表读取链路无错误。
+     */
     // 端口当前是否真的打开了
     [[nodiscard]] bool IsOpen() const;
+    /**
+     * @brief 返回构造时保存的端口名。
+     * @return 设备路径或 COM 名的值副本。
+     */
     // 端口名（日志/界面展示）
     [[nodiscard]] std::string PortName() const;
+    /**
+     * @brief 加锁复制最近一次错误文本。
+     * @return 错误说明；空字符串表示已清除错误。
+     */
     // 最近一次错误文本（空表示没出错）
     [[nodiscard]] std::string LastError() const;
 
@@ -117,17 +138,27 @@ public:
     // 掉线后的重试间隔
     static constexpr std::chrono::milliseconds kReopenDelay{2000};
 
+    // 以下内部方法由 Start、IO 回调和重连流程调用；parser_ 仅在 IO 线程访问。
 private:
+    /** @brief 打开端口、设置 8N1/无流控参数、清空旧解析状态并开始读取；失败则安排重连。 */
     // 打开端口并开始读
     void OpenAndRead();
+    /** @brief 在运行且端口打开时投递一次 async_read_some。 */
     // 投递一次异步读
     void DoRead();
+    /**
+     * @brief 处理一次异步读取完成：错误重连、解析并分发帧，然后继续读取。
+     * @param ec Asio 错误码；bytes 为本次成功读取的字节数。
+     */
     // 读完成回调
     void HandleRead(const boost::system::error_code &ec, std::size_t bytes);
+    /** @brief 运行状态下注册 kReopenDelay 后的重连定时器。 */
     // 安排下一次重连
     void ScheduleReopen();
+    /** @brief 清除 open_ 标志并关闭已打开句柄，忽略 close 错误。 */
     // 关闭端口（线程安全）
     void ClosePort();
+    /** @brief 在 error_mutex_ 保护下保存或清除最近错误文本。 */
     // 记录最近错误
     void SetLastError(std::string message);
 

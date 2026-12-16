@@ -2,6 +2,9 @@
 //
 // mqtt_client.cpp 负责对外 API 与上行发布，mqtt_client_session.cpp 负责
 // 「连接→订阅→收包→退避重连」协程；两者共用的会话上下文与类型别名放在这里。
+// RoundContext 只由单个 IO 协程及其子协程访问，无需加锁；executor、等待 ID
+// 提示标志和连续失败计数跨轮保留，其余字段由 ResetRound 清理。
+// client 是本轮连接引用；active_client 和发布协程的 shared_ptr 是额外所有者。
 #pragma once
 
 #include <pch.hpp>
@@ -14,7 +17,8 @@ namespace RoboGo::io {
 // MQTT 异步客户端类型别名：使用 MQTT 3.1.1 协议、纯 MQTT（非 WebSocket）传输。
 using MqttAsyncClient = async_mqtt::client<async_mqtt::protocol_version::v3_1_1, async_mqtt::protocol::mqtt>;
 
-// 单次 MQTT 操作（连接/订阅/收发等）的最长等待时间。
+// PINGRESP 接收超时：5 秒。不是 connect/subscribe/recv 等所有操作的统一超时；
+// 其他阶段主要依赖 async_mqtt/Asio 错误报告或外部 io_context 停止。
 inline constexpr auto mqtt_operation_timeout = std::chrono::seconds(5);
 // MQTT 心跳（keep-alive）间隔，单位秒。
 inline constexpr std::uint16_t mqtt_keep_alive_seconds = 5;
@@ -34,7 +38,7 @@ struct RoundContext {
     std::string peer;
     // 本轮 client_id 副本
     std::string client_id_cloned;
-    std::shared_ptr<async_mqtt::client<async_mqtt::protocol_version::v3_1_1,
+    std::shared_ptr<async_mqtt::client<async_mqtt::protocol_version::v3_1_1,  // 本轮连接的 shared_ptr 声明开始；round 在整个协程期间持有它。
                                        // 本轮连接对象
                                        async_mqtt::protocol::mqtt>> client;
     // 是否需要在清理后走退避
@@ -50,10 +54,10 @@ struct RoundContext {
     void ResetRound() {
         // 本轮参数快照清空
         endpoint_revision_snapshot = 0;
-        host_ip_cloned.clear();
-        port_cloned.clear();
-        peer.clear();
-        client_id_cloned.clear();
+        host_ip_cloned.clear();  // 清空旧 host，随后由 ConnectOnce 重新加锁复制。
+        port_cloned.clear();  // 清空旧 port，随后重新复制。
+        peer.clear();  // 清空旧的 host:port 日志串。
+        client_id_cloned.clear();  // 清空旧 client_id；即使已被移动，clear 后也是可复用的空字符串。
         // 本轮连接对象重置
         client.reset();
         // 本轮是否需要重连

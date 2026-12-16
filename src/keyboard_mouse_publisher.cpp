@@ -16,6 +16,7 @@
 
 namespace keyboard_mouse_detail = RoboGo::keyboard_mouse_detail;
 
+// 引入共享状态命名空间，简化对 g_state 的访问。
 using namespace keyboard_mouse_detail;
 
 /**
@@ -95,17 +96,23 @@ static void PublishKeyboardMouseOnce() {
         return;
     }
 
+    // 读取比赛模式开关，决定本周期是否上报以及断链时是否告警。
     const bool in_game_mode = g_state.game_mode_enabled.load(std::memory_order_acquire);
 
     // 断链失效安全：不再发送，并清零按键状态；重连后不会把断链前的“按住”状态带回去。
     if (g_state.publisher_client->get_connection_state() != RoboGo::io::MqttClient::ConnectionState::Connected) {
+        // 断链时立即清零待发送按键/位移，避免恢复后残留。
         release_all_inputs();
         // 比赛中的断链直接判定控制失效；赛前断链不告警。只在状态翻转时记一条，避免 71Hz 刷屏。
         if (in_game_mode && !g_state.control_watchdog_expired.exchange(true, std::memory_order_acq_rel)) {
+            // 仅在首次进入控制失效时打一条错误日志，避免 71Hz 刷屏。
             SPDLOG_ERROR("控制看门狗触发：MQTT 断链，已释放按键并停止上报");
+        // 赛前断链不算控制失效，直接清除旧告警标志。
         } else if (!in_game_mode) {
+            // 清除失效标志，回到正常未告警状态。
             g_state.control_watchdog_expired.store(false, std::memory_order_release);
         }
+        // 断链期间不发送并结束本周期。
         return;
     }
 
@@ -127,7 +134,9 @@ static void PublishKeyboardMouseOnce() {
     constexpr float kMaxMouseDeltaPerPacket = 500.0f;
     // 从定点累加量还原成浮点像素，再做单包限幅；定点保留了 <1 像素的微调余量，不会像原来那样被截断。
     const float scale = static_cast<float>(kMouseDeltaFixedScale);
+    // 取走并清零 X 方向累计位移，再还原为像素。
     const float raw_mouse_x = static_cast<float>(g_state.pending_mouse_x.exchange(0, std::memory_order_acq_rel)) / scale;
+    // 取走并清零 Y 方向累计位移，再还原为像素。
     const float raw_mouse_y = static_cast<float>(g_state.pending_mouse_y.exchange(0, std::memory_order_acq_rel)) / scale;
     // 限幅后的 X
     const int32_t mouse_x = static_cast<int32_t>(std::clamp(raw_mouse_x, -kMaxMouseDeltaPerPacket, kMaxMouseDeltaPerPacket));
@@ -160,21 +169,31 @@ static void PublishKeyboardMouseOnce() {
     // 走统一发布出口：71Hz 高频路径不逐包打 INFO。
     const bool published = RoboGo::io::PublishCommand(
             *g_state.publisher_client, "KeyboardMouseControl", keyboard_mouse_control, false);
+    // 记录本次发布时刻，用于刷新或判断控制看门狗。
     const int64_t now_ns = NowSteadyNs();
+    // 发布成功：刷新最近成功时刻并清除失效告警。
     if (published) {
+        // 更新最近一次成功发布时间戳。
         g_state.last_control_ok_ns.store(now_ns, std::memory_order_relaxed);
+        // 若此前处于失效状态，则清除并准备打恢复日志。
         if (g_state.control_watchdog_expired.exchange(false, std::memory_order_acq_rel)) {
+            // 只在从失效恢复为正常的那一次记录恢复日志。
             SPDLOG_INFO("控制链路已恢复：KeyboardMouseControl 重新发布成功");
         }
+        // 发布成功直接结束本周期。
         return;
     }
 
     // 发布失败不逐包打日志：71Hz 下会瞬间刷屏。只记“首次进入失效”那一次，
     // 300ms 窗口内的偶发失败由看门狗统一裁决。
     const int64_t last_ok_ns = g_state.last_control_ok_ns.load(std::memory_order_relaxed);
+    // 计算距上次成功发布的时长；从未成功则视为已超时。
     const int64_t age_ns = last_ok_ns > 0 ? now_ns - last_ok_ns : kControlWatchdogTimeoutNs + 1;
+    // 超过 300ms 未成功发布判定控制失效。
     if (age_ns > kControlWatchdogTimeoutNs) {
+        // 仅在首次失效时置位并告警，避免重复刷屏。
         if (!g_state.control_watchdog_expired.exchange(true, std::memory_order_acq_rel)) {
+            // 输出控制失效告警日志。
             SPDLOG_ERROR("控制看门狗触发：{} ms 内无成功上报，已释放按键", age_ns / 1'000'000);
         }
         // 不再把可能“按住”的状态继续发给机器人

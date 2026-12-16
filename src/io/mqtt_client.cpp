@@ -1,7 +1,12 @@
-// mqtt_client.cpp：MqttClient 的对外 API——构造与参数设置、状态查询，以及上行发布入口。
+// mqtt_client.cpp：MqttClient 的对外 API——构造、参数/状态查询、停止与上行发布。
 //
 // 协程主循环（连接→订阅→收包→退避重连）拆到 mqtt_client_session.cpp；
 // 两者共享的会话上下文与类型别名放在 mqtt_client_internal.hpp。
+// 主线程/UI 可调用配置、查询和 publish()；网络协程运行在调用方提供的 io_context 上。
+// endpoint、client_id、active_client 与诊断快照由对应互斥锁保护，状态和运行标志用原子量。
+// 注意：stop() 只清运行标志并置 Idle，不 join、不主动关闭 socket 或唤醒退避定时器；
+// run() 是捕获 this 的 detached 协程，析构前必须确保 io_context 已使其退出。
+// publish() 仅在 Connected 时复制 active_client 并异步发送，不做离线排队。
 // [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include <boost/asio/experimental/awaitable_operators.hpp>
 #include <async_mqtt/all.hpp>
@@ -19,13 +24,13 @@
 
 // 匿名命名空间：本编译单元内部的辅助函数与类型，不对外暴露
 namespace {
-using RoboGo::io::MqttAsyncClient;
+using RoboGo::io::MqttAsyncClient;  // 本编译单元只使用这一种 MQTT 3.1.1 客户端类型。
 
     /**
      * @brief 发布一条 MQTT 消息（QoS1，至少一次）。
-     * @note 思路：先取得唯一 packet_id（会话未就绪则跳过），按 network_capture 格式记录发送负载，再用超时包裹的 publish 发出；捕获 system_error
+     * @note 思路：先取得唯一 packet_id（会话未就绪则跳过），按 network_capture 格式记录发送负载，再以 as_tuple 等待 async_publish（没有额外的统一发送超时）；捕获 system_error
      *        仅记录错误，不向上抛（发布失败不应中断主循环）。参数 client：目标连接（共享指针，跨协程保活）；topic：上行话题；message：已序列化负载；peer：日志用的“地址:端口”。
-     * @return awaitable<void>；成功或会话未就绪/失败都正常返回，不向外抛异常。
+     * @return awaitable<void>；常规发送错误、会话未就绪及 system_error 在内部收口；其他异常仍可传播。
      */
     // 共享指针：保证发送期间连接不被 run() 重置
     boost::asio::awaitable<void> PublishMqttMessage(std::shared_ptr<MqttAsyncClient> client,
@@ -137,8 +142,8 @@ namespace RoboGo::io {
           on_receive_message(on_receive_message),
           // 订阅 QoS 只读配置
           subscribe_qos1_(subscribe_qos1) {
-        SPDLOG_INFO("创建MQTT客户端 host={} port={} subscribe_qos={}",
-                    this->host_ip, this->port, subscribe_qos1_ ? 1 : 0);
+        SPDLOG_INFO("创建MQTT客户端 host={} port={} subscribe_qos={}",  // 记录初始 endpoint 和请求的订阅 QoS。
+                    this->host_ip, this->port, subscribe_qos1_ ? 1 : 0);  // 日志参数：主机、端口及 QoS 数值。
         // 在 io_context 上分离式启动连接主循环
         /*1. 第一个参数：io_context
         协程的调度器，协程里面所有 `co_await`（async_read/async_connect/async_write）都跑在这个 io_context 事件循环上。
@@ -291,7 +296,9 @@ namespace RoboGo::io {
 
     /**
      * @brief 请求停止客户端。
-     * @note 思路：置 is_running=false，并把状态复位为 Idle；run 循环检测到后退出，socket 会被关闭。
+     * @note 幂等：重复写 false/Idle 不创建或释放额外资源。
+     *       run 循环在后续检查点退出；本函数不同步关闭 socket，也不保证唤醒
+     *       正在进行的 async_recv 或退避等待。对象析构前仍须回收 IO 执行线程。
      */
     // 析构前由 BackgroundServices::Stop() 调用
     void MqttClient::stop() {
@@ -305,17 +312,17 @@ namespace RoboGo::io {
         connection_state.store(ConnectionState::Idle, std::memory_order_release);
     }
 
-    std::vector<MqttClient::TopicSubscription> MqttClient::get_subscription_status() const {
-        std::lock_guard<std::mutex> lock(subscription_mutex);
-        return subscription_status_;
+    std::vector<MqttClient::TopicSubscription> MqttClient::get_subscription_status() const {  // 返回逐 topic 订阅确认状态的副本。
+        std::lock_guard<std::mutex> lock(subscription_mutex);  // 与 IO 协程整表更新 subscription_status_ 互斥。
+        return subscription_status_;  // 锁内复制 vector，返回后调用方可在锁外使用。
     }
 
     /**
      * @brief 返回重连诊断快照（线程安全副本）。
      */
     MqttClient::ReconnectStatus MqttClient::get_reconnect_status() const {
-        std::lock_guard<std::mutex> lock(subscription_mutex);
-        return reconnect_status_;
+        std::lock_guard<std::mutex> lock(subscription_mutex);  // 与重连诊断字段的成组写入互斥。
+        return reconnect_status_;  // 返回包含失败次数、退避时长和原因的快照。
     }
 
     /**

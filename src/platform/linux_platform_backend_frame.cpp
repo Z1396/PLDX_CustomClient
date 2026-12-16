@@ -1,5 +1,10 @@
 // linux_platform_backend_frame.cpp：每帧渲染——ImGui 绘制数据录制、命令提交与呈现，以及键鼠输入捕获。
 //
+// 上下游：应用主循环在 BeginFrame 成功后调用 RenderFrame；本文件向 Vulkan 队列提交
+// ImGui 绘制、视频采样与合并上传，再通过 FramePresent 呈现到 GLFW 窗口。
+// 关键约束：获取交换链图像失败时必须取消 pending 上传；复用帧资源前等待 fence；
+// 时间线等待值、信号值与数组计数必须一致；窗口最小化时不进入渲染。
+//
 // 从 linux_platform_backend.cpp 拆出，Impl 声明见 linux_platform_backend_internal.hpp。
 #include "linux_platform_backend_internal.hpp"
 
@@ -37,8 +42,11 @@ namespace RoboGo::platform {
             // 标记已显示，后续帧不再重复调用
             window_revealed_ = true;
         }
+        // 只有 GPU 时间戳池实际可用时才轮询旧帧结果并推进槽位。
         if (gpu_timestamps_.enabled()) {
+            // 在 Present 之后非阻塞读取两帧前的查询，未就绪的区间留待后续处理。
             gpu_timestamps_.Poll(device_);
+            // 轮询结束后切到下一帧槽，并清理新槽的上传结果状态。
             gpu_timestamps_.AdvanceFrame();
         }
     }
@@ -137,12 +145,19 @@ namespace RoboGo::platform {
         err = vkBeginCommandBuffer(frame->CommandBuffer, &begin_info);
         // 检查开始结果
         CheckVkResult(err);
+        // 渲染通道开始前写入 render 区间起点，并重置本槽 render 专用查询。
         gpu_timestamps_.BeginRender(frame->CommandBuffer);
+        // 检查是否已有视频帧完成 staging 拷贝、等待并入本次主渲染提交。
         const bool merged_upload = textures_ && textures_->HasPendingUpload();
+        // 存在 pending 上传时，把对应布局迁移、拷贝和时间戳命令录到当前主命令缓冲。
         if (merged_upload) {
+            // 忽略录制函数的布尔返回值；pending 索引已由 HasPendingUpload 确认，失败时需作者确认是否仍应继续提交。
             (void)textures_->RecordPendingUpload(
+                    // 命令缓冲参数指定拷贝命令的录制目标。
                     frame->CommandBuffer,
+                    // 启用 GPU 计时时传入当前查询池，否则让录制路径跳过时间戳。
                     gpu_timestamps_.enabled() ? gpu_timestamps_.pool_handle() : VK_NULL_HANDLE,
+                    // 上传区间使用当前帧槽的 query 0/1，与 render 的 query 2/3 分开。
                     gpu_timestamps_.enabled() ? gpu_timestamps_.upload_first_query() : 0);
         }
 
@@ -169,44 +184,73 @@ namespace RoboGo::platform {
         ImGui_ImplVulkan_RenderDrawData(draw_data, frame->CommandBuffer);
         // 退出渲染通道
         vkCmdEndRenderPass(frame->CommandBuffer);
+        // 渲染通道结束后写入 render 区间终点。
         gpu_timestamps_.EndRender(frame->CommandBuffer);
 
         // 提交命令：等待“图像获取”信号；时间线可用时，同时等待本帧视频纹理上传完成。
+        // 时间线可用时，主提交才能携带上传完成等待和渲染完成信号值。
         const bool timeline_enabled = textures_ && textures_->timeline_supported();
+        // 仅在时间线路径使用共享信号量；回退路径保持空句柄。
         const VkSemaphore timeline_semaphore =
+                // 纹理管理器未创建或时间线初始化失败时均不启用额外等待。
                 timeline_enabled ? textures_->timeline_semaphore() : VK_NULL_HANDLE;
+        // 固定三项依次为图像获取、独立视频上传完成、合并上传前的旧渲染读取；未使用项的值保持 0。
         VkSemaphore wait_semaphores[3] = {image_acquired_semaphore, timeline_semaphore,
+                                          // 数组长度必须与等待阶段和等待值数组一致。
                                           timeline_semaphore};
+        // 图像获取在颜色附件输出阶段等待，独立上传在片元采样前等待，合并拷贝在传输阶段等待旧渲染。
         VkPipelineStageFlags wait_stages[3] = {
+                // 第一项对应交换链图像可用信号量。
                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                // 第二项保证当前显示视频纹理的拷贝先于片元着色器采样。
                 VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                // 第三项保证合并拷贝覆写槽位前，上一次可能读取该槽的渲染已结束。
                 VK_PIPELINE_STAGE_TRANSFER_BIT};
+        // 普通二值信号量对应值保持 0；时间线项在启用后填入实际单调递增值。
         uint64_t wait_values[3] = {0, 0, 0};
+        // 默认只等待交换链图像获取信号量。
         uint32_t wait_count = 1;
+        // 后续上传依赖只在时间线可用时加入提交。
         if (timeline_enabled) {
+            // 读取当前显示槽最近一次独立拷贝的时间线完成值。
             const uint64_t upload_value = textures_->CurrentVideoUploadValue();
+            // 仅在确有上传值且不是同命令缓冲的合并拷贝时等待，避免对未提交值或自身做无效等待。
             if (upload_value > 0 && !merged_upload) {
                 // 片元着色器采样前等待独立上传拷贝完成
                 wait_values[1] = upload_value;
+                // 启用第二项片元着色器等待。
                 wait_count = 2;
             }
+            // 合并上传不等待自己的 upload_value，而是等待该槽上一次渲染读取完成。
             if (merged_upload) {
                 // 同一命令缓冲内的拷贝必须等该槽上一次渲染读取结束；屏障负责后续采样顺序。
+                // 取得 pending 槽记录的 last_render_value；0 表示无需等待先前渲染。
                 wait_values[2] = textures_->PendingUploadRenderValue();
+                // 只有旧渲染值非 0 才加入第三个等待项，否则保留等待计数 2。
                 if (wait_values[2] > 0) wait_count = 3;
             }
         }
 
+        // 为本次主渲染分配全局递增时间线值；非时间线路径为 0。
         const uint64_t render_value = timeline_enabled ? textures_->AllocateTimelineValue() : 0;
+        // 提交完成时同时通知呈现用二值信号量和可选的渲染时间线信号量。
         VkSemaphore signal_semaphores[2] = {render_complete_semaphore, timeline_semaphore};
+        // 二值信号量值保持 0，时间线信号量使用本次渲染值。
         uint64_t signal_values[2] = {0, render_value};
 
+        // 时间线提交扩展用于提供等待值和信号值。
         VkTimelineSemaphoreSubmitInfo timeline_submit = {};
+        // 填写扩展结构类型，并通过 submit_info.pNext 链接到提交信息。
         timeline_submit.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
+        // 只有时间线启用时才填充非零的等待/信号值计数。
         if (timeline_enabled) {
+            // 等待数量与 submit_info.waitSemaphoreCount 保持一致。
             timeline_submit.waitSemaphoreValueCount = wait_count;
+            // 提供三个等待槽位对应的时间线数值数组。
             timeline_submit.pWaitSemaphoreValues = wait_values;
+            // 主提交固定发出渲染完成和时间线两个信号。
             timeline_submit.signalSemaphoreValueCount = 2;
+            // 提供渲染时间线的目标值；二值信号量对应项为 0。
             timeline_submit.pSignalSemaphoreValues = signal_values;
         }
 
@@ -224,6 +268,7 @@ namespace RoboGo::platform {
         submit_info.commandBufferCount = 1;
         // 指向本帧命令缓冲
         submit_info.pCommandBuffers = &frame->CommandBuffer;
+        // 时间线路径需要同时发出呈现完成信号和渲染时间线值。
         if (timeline_enabled) {
             // 渲染完成 + 渲染时间线
             submit_info.signalSemaphoreCount = 2;
@@ -231,6 +276,7 @@ namespace RoboGo::platform {
             submit_info.pSignalSemaphores = signal_semaphores;
             // 附带时间线等待/信号值
             submit_info.pNext = &timeline_submit;
+        // 无时间线时退回 ImGui 原有的单信号量提交。
         } else {
             // 回退路径只发渲染完成信号量
             submit_info.signalSemaphoreCount = 1;
@@ -238,6 +284,7 @@ namespace RoboGo::platform {
             submit_info.pSignalSemaphores = &render_complete_semaphore;
         }
 
+        // 结束主命令缓冲录制，之后才能提交到队列。
         err = vkEndCommandBuffer(frame->CommandBuffer);
         // 检查录制结果
         CheckVkResult(err);
@@ -245,9 +292,11 @@ namespace RoboGo::platform {
         err = vkQueueSubmit(queue_, 1, &submit_info, frame->Fence);
         // 检查提交结果
         CheckVkResult(err);
+        // 只有时间线提交成功后记录渲染值并确认 pending 状态。
         if (timeline_enabled) {
             // 记录本帧渲染值：后续独立上传据此等待 GPU 读取结束。
             textures_->RecordVideoRenderValue(render_value);
+            // 合并上传与主渲染同批完成，因此以同一 render_value 更新该槽 upload_value 并清除 pending。
             if (merged_upload) textures_->CompletePendingUpload(render_value);
         }
     }

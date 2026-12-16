@@ -28,6 +28,11 @@
 //   2) 摇杆输出的是「速度」而不是「位移」：调用方按帧间隔积分，
 //      这样手柄 50Hz 还是 100Hz 发，手感都一样。
 //   3) 按键映射是一张 16 项表，改键位不用改逻辑。
+// 上游：SerialController 收到完整帧后的数据段；下游：键鼠状态管理/指令发布。
+// 线程模型：全部为 inline 纯函数，无共享可变状态，可在 IO 或解码后的消费线程调用。
+// 不变量：读取前必须检查载荷长度；解码失败返回 valid=false，不读取越界字节。
+// 需作者确认：下列偏移、轴方向、拨杆含义和默认键位是队伍私有约定，必须与实际
+//             手柄固件逐项核对；官方已不再规定该 RS232 载荷布局。
 // 依赖：无（仅标准库）。
 // ============================================================================
 
@@ -46,10 +51,15 @@ inline constexpr std::uint16_t kCmdIdKeyboardMouseSim = 0x0306;
 // 偏移 6..7   uint16  buttons   按键位图，位含义见 kDefaultButtonMap
 // 偏移 8..9   uint16  switches  拨杆/档位（保留，当前不参与映射）
 // 偏移 10..29         保留
+// X 轴字段偏移；需作者确认与固件结构一致。
 inline constexpr std::size_t kAxisXOffset = 0;
+// Y 轴字段偏移；需作者确认与固件结构一致。
 inline constexpr std::size_t kAxisYOffset = 2;
+// Z 轴字段偏移；当前仅保留解码值，不参与速度映射。
 inline constexpr std::size_t kAxisZOffset = 4;
+// 16 位按键位图偏移；位顺序需与 kDefaultButtonMap 一起核对。
 inline constexpr std::size_t kButtonsOffset = 6;
+// 拨杆/档位字段偏移；当前不参与输入映射，具体语义需作者确认。
 inline constexpr std::size_t kSwitchesOffset = 8;
 // 至少要能解出前 5 个字段
 inline constexpr std::size_t kMinPayloadSize = 10;
@@ -62,6 +72,7 @@ inline constexpr std::size_t kRecommendedPayloadSize = 30;
  * @return 主机序有符号 16 位值（C++20 起由补码保证，负数为二进制补码解释）。
  */
 inline std::int16_t ReadInt16(const std::span<const std::uint8_t> data, const std::size_t offset) {
+    // 先按无符号 16 位拼装原始位模式，再在函数末尾解释为有符号数。
     const std::uint16_t raw = static_cast<std::uint16_t>(
             // 小端拼接
             data[offset] | (static_cast<std::uint16_t>(data[offset + 1]) << 8));
@@ -71,8 +82,11 @@ inline std::int16_t ReadInt16(const std::span<const std::uint8_t> data, const st
 
 /**
  * @brief 从载荷里读一个小端 uint16。
+ * @param data 载荷字节区间；offset 起始偏移，调用方必须保证两字节可读。
+ * @return 按低字节在前、高字节在后拼出的主机序无符号值。
  */
 inline std::uint16_t ReadUint16(const std::span<const std::uint8_t> data, const std::size_t offset) {
+    // 低字节直接保留，高字节左移 8 位后按位或合并。
     return static_cast<std::uint16_t>(
             // 小端拼接
             data[offset] | (static_cast<std::uint16_t>(data[offset + 1]) << 8));
@@ -102,9 +116,11 @@ struct RawState {
  * @return 解码结果；长度不足时 valid=false，其余字段保持 0。
  */
 inline RawState DecodeDefaultLayout(const std::span<const std::uint8_t> data) {
+    // 先得到字段全零、valid=false 的默认状态。
     RawState state;
     // 长度不够，宁可不用也不要读越界
     if (data.size() < kMinPayloadSize) {
+        // 返回无效状态，其余字段保持默认零值。
         return state;
     }
     // 横轴
@@ -117,7 +133,9 @@ inline RawState DecodeDefaultLayout(const std::span<const std::uint8_t> data) {
     state.buttons = ReadUint16(data, kButtonsOffset);
     // 拨杆
     state.switches = ReadUint16(data, kSwitchesOffset);
+    // 五个最小字段均已成功读取，标记本次解码可用于后续映射。
     state.valid = true;
+    // 返回包含原始轴、按键和拨杆值的状态副本。
     return state;
 }
 
@@ -170,6 +188,7 @@ inline constexpr std::array<ButtonTarget, 16> kDefaultButtonMap = {{
         {0, 0},
         // bit15 保留
         {0, 0},
+        // 结束 16 项默认映射表；实际键位需作者结合固件与上位机协议确认。
 }};
 
 /**
@@ -188,23 +207,28 @@ struct MappedInput {
  * @return 映射结果；未映射的位直接忽略。
  */
 inline MappedInput MapButtons(const std::uint16_t raw_buttons) {
+    // 输出掩码从零开始，只把已按下且已映射的位写入对应集合。
     MappedInput mapped;
     // 逐位检查
     for (std::size_t bit = 0; bit < kDefaultButtonMap.size(); ++bit) {
         // 该位未按下
         if ((raw_buttons & (1u << bit)) == 0) {
+            // 未按下的位不产生键盘或鼠标事件，继续检查下一位。
             continue;
         }
         // 取该位的映射目标
         const ButtonTarget &target = kDefaultButtonMap[bit];
         // 键盘位
         if (target.kind == 1 && target.index < 16) {
+            // 将协议键位对应的 bit 置一；index 上界防止移位越界。
             mapped.keyboard_bits |= (1u << target.index);
         // 鼠标键
         } else if (target.kind == 2 && target.index < 3) {
+            // 将左/右/中键对应的 bit 置一；其他 index 保持忽略。
             mapped.mouse_buttons |= (1u << target.index);
         }
     }
+    // 返回两张独立掩码，由上层与键盘/鼠标状态合并。
     return mapped;
 }
 
@@ -222,7 +246,9 @@ inline constexpr float kDefaultPixelsPerSecond = 900.0f;
  * @note 思路：先扣掉死区再归一化，保证刚出死区时是平滑的小速度，不会「一碰就满速」。
  */
 inline float AxisToVelocity(const std::int16_t axis,
+                            // 参数续行：摇杆死区默认值。
                             const int deadzone = kDefaultAxisDeadzone,
+                            // 参数续行：像素移动速度默认值。
                             const float pixels_per_second = kDefaultPixelsPerSecond) {
     // 提升成 int 便于取绝对值
     const int value = static_cast<int>(axis);
@@ -230,21 +256,25 @@ inline float AxisToVelocity(const std::int16_t axis,
     const int magnitude = value < 0 ? -value : value;
     // 死区内
     if (magnitude <= deadzone) {
+        // 回中或漂移范围内不产生速度，避免摇杆微动导致视角漂移。
         return 0.0f;
     }
     // 死区外的有效行程
     const int span = 1000 - deadzone;
     // 参数异常（死区 >= 1000）时不做映射
     if (span <= 0) {
+        // 没有有效行程可供归一化，安全返回零速度。
         return 0.0f;
     }
     // 归一化到 0..1
     float normalized = static_cast<float>(magnitude - deadzone) / static_cast<float>(span);
     // 超量程（个别固件会给出 >1000 的值）
     if (normalized > 1.0f) {
+        // 钳制到满杆幅度，防止异常轴值产生超速移动。
         normalized = 1.0f;
     }
     // 带符号输出
+    // 负值恢复方向，再乘满杆像素/秒；调用方按帧时间积分成位移。
     return (value < 0 ? -normalized : normalized) * pixels_per_second;
 }
 

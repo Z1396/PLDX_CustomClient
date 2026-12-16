@@ -15,6 +15,7 @@
 
 namespace keyboard_mouse_detail = RoboGo::keyboard_mouse_detail;
 
+// 引入跨翻译单元共享的键鼠状态与常量命名空间。
 using namespace keyboard_mouse_detail;
 
 /**
@@ -38,10 +39,13 @@ void enter_game_mode() {
     }
     // 控制看门狗从进入比赛的那一刻重新起算：赛前的空闲时间不能算作“控制失效”。
     g_state.last_control_ok_ns.store(NowSteadyNs(), std::memory_order_relaxed);
+    // 清除控制看门狗失效标志，确保进入比赛时不会沿用旧告警。
     g_state.control_watchdog_expired.store(false, std::memory_order_relaxed);
 }
 
+// 查询控制看门狗是否已触发失效（断链或超时未成功发布）。
 bool is_control_watchdog_expired() {
+    // 原子读取失效标志：写方在上报线程，读方可能在 UI 线程。
     return g_state.control_watchdog_expired.load(std::memory_order_acquire);
 }
 
@@ -107,6 +111,7 @@ void exit_commander_console() {
 void maybe_auto_enter_commander_console(RoboGo::io::MqttClient &mqtt_client) {
     // 上一帧是否已登录
     static bool was_connected = false;
+    // 读取当前 MQTT 连接状态，用于判断是否已登录。
     const bool connected = mqtt_client.get_connection_state() ==
                            // 本帧是否已登录
                            RoboGo::io::MqttClient::ConnectionState::Connected;
@@ -134,6 +139,7 @@ bool is_terrain_overlay_enabled() {
     return g_state.terrain_overlay_enabled;
 }
 
+// 切换地形分层叠加开关（两个地图界面共用同一状态）并记录日志。
 void toggle_terrain_overlay() {
     // 翻转
     g_state.terrain_overlay_enabled = !g_state.terrain_overlay_enabled;
@@ -141,12 +147,17 @@ void toggle_terrain_overlay() {
     SPDLOG_INFO("地图地形分层叠加已{}", g_state.terrain_overlay_enabled ? "开启" : "关闭");
 }
 
+// 查询盲操模式是否开启。
 bool is_blind_mode() {
+    // 直接返回模块级盲操开关（仅 UI 线程读写）。
     return g_state.blind_mode_enabled;
 }
 
+// 切换盲操模式并记录日志（F5 触发）。
 void toggle_blind_mode() {
+    // 翻转盲操模式开关。
     g_state.blind_mode_enabled = !g_state.blind_mode_enabled;
+    // 打一条切换日志，便于现场确认当前是否处于盲操。
     SPDLOG_INFO("盲操模式已{}", g_state.blind_mode_enabled ? "开启" : "关闭");
 }
 
@@ -187,13 +198,18 @@ void set_mouse_sensitivity(float sensitivity) {
 void accumulate_relative_mouse_delta(const float delta_x, const float delta_y) {
     // 菜单 / 指挥台里的移动一律丢弃，避免切回比赛时把菜单操作一次性算进云台。
     if (!g_state.game_mode_enabled.load(std::memory_order_acquire)) {
+        // 非比赛模式直接返回：菜单/指挥台中的移动不累加到云台位移。
         return;
     }
+    // 读取当前鼠标灵敏度系数（relaxed 读即可，仅作乘法系数）。
     const float sensitivity = g_state.mouse_sensitivity.load(std::memory_order_relaxed);
+    // 定点缩放因子：把浮点位移转换为整数累加，保留小数余量避免小位移被截断。
     const float scale = static_cast<float>(kMouseDeltaFixedScale);
+    // 把本帧 X 位移按灵敏度与定点比例累加到待发送累计量。
     g_state.pending_mouse_x.fetch_add(static_cast<int64_t>(delta_x * sensitivity * scale),
                                       // 定点累加 X（保留小数余量）
                                       std::memory_order_relaxed);
+    // 把本帧 Y 位移按灵敏度与定点比例累加到待发送累计量。
     g_state.pending_mouse_y.fetch_add(static_cast<int64_t>(delta_y * sensitivity * scale),
                                       // 定点累加 Y
                                       std::memory_order_relaxed);
@@ -205,6 +221,7 @@ void accumulate_relative_mouse_delta(const float delta_x, const float delta_y) {
  *       不承担跨变量的先后顺序语义。
  */
 void set_controller_keyboard_bits(const uint32_t bits) {
+    // 保存手柄注入的键盘位掩码（发布时与 UI 键盘取并集）。
     g_state.controller_keyboard_bits.store(bits, std::memory_order_relaxed);
     // 喂看门狗
     g_state.controller_last_update_ns.store(NowSteadyNs(), std::memory_order_relaxed);
@@ -214,6 +231,7 @@ void set_controller_keyboard_bits(const uint32_t bits) {
  * @brief 设置外接手柄注入的鼠标键（仅记录，发布时与 UI 鼠标取并集）。
  */
 void set_controller_mouse_buttons(const uint32_t bits) {
+    // 保存手柄注入的鼠标按键位掩码（发布时与 UI 鼠标取并集）。
     g_state.controller_mouse_buttons.store(bits, std::memory_order_relaxed);
     // 喂看门狗
     g_state.controller_last_update_ns.store(NowSteadyNs(), std::memory_order_relaxed);
@@ -274,10 +292,15 @@ void exit_marker_mode() {
  * @brief 失效安全：清零所有待发送的键盘/鼠标状态。
  */
 void release_all_inputs() {
+    // X 位移清零，防止切换模式后残留的累计量继续生效。
     g_state.pending_mouse_x.store(0, std::memory_order_relaxed);
+    // Y 位移清零。
     g_state.pending_mouse_y.store(0, std::memory_order_relaxed);
+    // 滚轮位移清零。
     g_state.pending_mouse_z.store(0, std::memory_order_relaxed);
+    // 键盘位掩码清零，等效于松开所有按键。
     g_state.pending_keyboard_value.store(0, std::memory_order_relaxed);
+    // 鼠标按键掩码清零。
     g_state.pending_buttons.store(0, std::memory_order_relaxed);
 }
 
@@ -295,11 +318,14 @@ void update_keyboard_mouse_state(RoboGo::io::MqttClient &mqtt_client) {
     // 失效安全：窗口失焦时 GLFW/ImGui 可能收不到 key-up，必须主动清零，
     // 否则重新聚焦后会继续把“按住”状态发给机器人。
     if (io.AppFocusLost) {
+        // 焦点丢失时立即释放所有待发送输入，防止按键卡住。
         release_all_inputs();
+        // 若平台已注册输入捕获回调，通知其退出捕获状态。
         if (g_state.game_input_capture_handler) {
             // 让平台释放鼠标捕获，便于用户切回窗口
             g_state.game_input_capture_handler(false);
         }
+        // 焦点恢复前不再采样，直接结束本帧。
         return;
     }
 
@@ -357,10 +383,13 @@ void update_keyboard_mouse_state(RoboGo::io::MqttClient &mqtt_client) {
 
     // Linux：GLFW_CURSOR_DISABLED 下 ImGui 的 MouseDelta 就是虚拟光标的相对位移，在这里按帧累加。
     const float sensitivity = g_state.mouse_sensitivity.load(std::memory_order_relaxed);
+    // 读取当前灵敏度并准备定点缩放因子。
     const float scale = static_cast<float>(kMouseDeltaFixedScale);
+    // 把 ImGui 相对位移 X 累加到待发送量。
     g_state.pending_mouse_x.fetch_add(static_cast<int64_t>(io.MouseDelta.x * sensitivity * scale),
                                       // 累加 X 相对位移
                                       std::memory_order_relaxed);
+    // 把 ImGui 相对位移 Y 累加到待发送量。
     g_state.pending_mouse_y.fetch_add(static_cast<int64_t>(io.MouseDelta.y * sensitivity * scale),
                                       // 累加 Y 相对位移
                                       std::memory_order_relaxed);
@@ -410,10 +439,13 @@ void update_keyboard_mouse_state(RoboGo::io::MqttClient &mqtt_client) {
     // 看门狗：超过 500ms 没有新帧就认为手柄离线，注入的按键按"全松开"处理，
     // 避免拔线/固件死机时机器人一直收到某个键按住。
     const int64_t controller_age_ns = NowSteadyNs() - g_state.controller_last_update_ns.load(std::memory_order_relaxed);
+    // 计算手柄最近一次注入距今的时长，并据此判断手柄是否在线。
     const bool controller_online = controller_age_ns >= 0 && controller_age_ns < kControllerInputTimeoutNs;
     // UI 键盘位图
     const uint32_t ui_keyboard_bits = static_cast<uint32_t>(keyboard_value.to_ulong());
+    // 手柄在线时取注入的键盘位，否则按 0（离线视为无按键）处理。
     const uint32_t controller_keyboard_bits = controller_online
+                                                      // 条件续行：读取手柄注入键盘位掩码。
                                                       ? g_state.controller_keyboard_bits.load(std::memory_order_relaxed)
                                                       // 手柄离线时视为没有按键
                                                       : 0u;
@@ -437,7 +469,9 @@ void update_keyboard_mouse_state(RoboGo::io::MqttClient &mqtt_client) {
         // 置位中键
         buttons |= kButtonMid;
     }
+    // 手柄在线时取注入的鼠标按键位，否则按 0 处理。
     const uint32_t controller_buttons = controller_online
+                                                // 条件续行：读取手柄注入鼠标按键位掩码。
                                                 ? g_state.controller_mouse_buttons.load(std::memory_order_relaxed)
                                                 // 手柄离线时视为没有按键
                                                 : 0u;

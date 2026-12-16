@@ -10,6 +10,7 @@
 
 // 进入日志命名空间
 namespace RoboGo::logging {
+// 抓包格式实现细节命名空间。
 namespace detail {
 
 // 单条记录魔数（"REC2"），用于校验每条记录边界
@@ -289,6 +290,7 @@ void network_capture_loop() {
 
 }  // namespace detail
 
+// 引入抓包内部实现细节命名空间。
 using namespace RoboGo::logging::detail;
 
 /**

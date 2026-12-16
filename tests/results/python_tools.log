@@ -10,55 +10,55 @@ test_sorted_order_repeat_and_speed (test_python_tools.ScenarioScheduleTests.test
 test_hud_demo_is_valid_and_uses_real_proto_fields (test_python_tools.ScenarioValidationTests.test_hud_demo_is_valid_and_uses_real_proto_fields) ... ok
 test_invalid_json_and_steps_are_rejected (test_python_tools.ScenarioValidationTests.test_invalid_json_and_steps_are_rejected) ... ok
 test_invalid_scenario_exits_before_broker_listen (test_python_tools.ScenarioValidationTests.test_invalid_scenario_exits_before_broker_listen) ... ok
-test_bad_length_and_frame_skip_only_touch_headers (test_python_tools.UdpProxyTests.test_bad_length_and_frame_skip_only_touch_headers) ... [broker] 监听 127.0.0.1:32999，等 RoboGo 连接……
+test_bad_length_and_frame_skip_only_touch_headers (test_python_tools.UdpProxyTests.test_bad_length_and_frame_skip_only_touch_headers) ... [broker] 监听 127.0.0.1:38227，等 RoboGo 连接……
 [replay] 回放结束（已发送 4 条）
 [scenario] 回放结束（已发送 6 条）
-{"event": "listening", "listen": ["127.0.0.1", 40768], "seed": 1, "target": ["127.0.0.1", 32989]}
+{"event": "listening", "listen": ["127.0.0.1", 34192], "seed": 1, "target": ["127.0.0.1", 51731]}
 {"bad_length": 1, "delayed": 0, "dropped": 0, "duplicated": 0, "event": "final", "forwarded": 1, "frame_skip": 1, "received": 1, "reordered": 0}
 ok
-test_burst_loss_and_delay_counters (test_python_tools.UdpProxyTests.test_burst_loss_and_delay_counters) ... {"event": "listening", "listen": ["127.0.0.1", 57005], "seed": 11, "target": ["127.0.0.1", 45082]}
+test_burst_loss_and_delay_counters (test_python_tools.UdpProxyTests.test_burst_loss_and_delay_counters) ... {"event": "listening", "listen": ["127.0.0.1", 47684], "seed": 11, "target": ["127.0.0.1", 51045]}
 {"bad_length": 0, "delayed": 2, "dropped": 2, "duplicated": 0, "event": "final", "forwarded": 2, "frame_skip": 0, "received": 4, "reordered": 0}
 ok
 test_cli_duration_emits_final_json_and_exits (test_python_tools.UdpProxyTests.test_cli_duration_emits_final_json_and_exits) ... ok
-test_duplicate_count_and_payload (test_python_tools.UdpProxyTests.test_duplicate_count_and_payload) ... {"event": "listening", "listen": ["127.0.0.1", 50356], "seed": 1, "target": ["127.0.0.1", 36225]}
+test_duplicate_count_and_payload (test_python_tools.UdpProxyTests.test_duplicate_count_and_payload) ... {"event": "listening", "listen": ["127.0.0.1", 55427], "seed": 1, "target": ["127.0.0.1", 44776]}
 {"bad_length": 0, "delayed": 0, "dropped": 0, "duplicated": 3, "event": "final", "forwarded": 6, "frame_skip": 0, "received": 3, "reordered": 0}
 ok
-test_loss_drop_count (test_python_tools.UdpProxyTests.test_loss_drop_count) ... {"event": "listening", "listen": ["127.0.0.1", 52194], "seed": 1, "target": ["127.0.0.1", 33919]}
+test_loss_drop_count (test_python_tools.UdpProxyTests.test_loss_drop_count) ... {"event": "listening", "listen": ["127.0.0.1", 54215], "seed": 1, "target": ["127.0.0.1", 50372]}
 {"bad_length": 0, "delayed": 0, "dropped": 3, "duplicated": 0, "event": "final", "forwarded": 0, "frame_skip": 0, "received": 3, "reordered": 0}
 ok
-test_normal_forward_is_byte_identical (test_python_tools.UdpProxyTests.test_normal_forward_is_byte_identical) ... {"event": "listening", "listen": ["127.0.0.1", 38937], "seed": 3, "target": ["127.0.0.1", 35606]}
+test_normal_forward_is_byte_identical (test_python_tools.UdpProxyTests.test_normal_forward_is_byte_identical) ... {"event": "listening", "listen": ["127.0.0.1", 47720], "seed": 3, "target": ["127.0.0.1", 43831]}
 {"bad_length": 0, "delayed": 0, "dropped": 0, "duplicated": 0, "event": "final", "forwarded": 5, "frame_skip": 0, "received": 5, "reordered": 0}
 ok
-test_reorder_delay_and_seed_reproducibility (test_python_tools.UdpProxyTests.test_reorder_delay_and_seed_reproducibility) ... {"event": "listening", "listen": ["127.0.0.1", 41292], "seed": 9, "target": ["127.0.0.1", 56637]}
+test_reorder_delay_and_seed_reproducibility (test_python_tools.UdpProxyTests.test_reorder_delay_and_seed_reproducibility) ... {"event": "listening", "listen": ["127.0.0.1", 35569], "seed": 9, "target": ["127.0.0.1", 35452]}
 {"bad_length": 0, "delayed": 0, "dropped": 0, "duplicated": 0, "event": "final", "forwarded": 4, "frame_skip": 0, "received": 4, "reordered": 3}
 ok
-test_message_roundtrip_with_mock_server (test_sdk_python.SdkPythonTest.test_message_roundtrip_with_mock_server) ... [2026-12-15 13:30:48.278] [info] [client.cpp:264] RM2027 SDK 已连接 127.0.0.1:42887 client_id=sdk-py-test 订阅=23
+test_message_roundtrip_with_mock_server (test_sdk_python.SdkPythonTest.test_message_roundtrip_with_mock_server) ... [2026-12-15 20:43:25.310] [info] [client.cpp:264] RM2027 SDK 已连接 127.0.0.1:43803 client_id=sdk-py-test 订阅=23
 ok
-test_video_receiver_reads_frame (test_sdk_python.SdkPythonTest.test_video_receiver_reads_frame) ... [2026-12-15 13:30:48.617] [info] [video_stream_receiver.cpp:114] 视频流接收器已就绪 local_endpoint=127.0.0.1:36991 receive_buffer_bytes=20971520
-[2026-12-15 13:30:48.617] [info] [video_decoder.cpp:92] HEVC 参数集使用内嵌 2026 测试向量 bytes=94 vps=true sps=true pps=true；若官方分辨率/编码器参数不同请用 --hevc-param-sets 替换
-[hevc_cuvid @ 0x3034e40] Invalid pkt_timebase, passing timestamps as-is.
-[2026-12-15 13:30:48.942] [info] [video_decoder.cpp:361] 视频解码器已启用 codec=hevc decoder=hevc_cuvid hardware=true 参数集=兜底/外部
-[2026-12-15 13:30:48.942] [info] [video_stream_manager.cpp:35] 创建视频流管理器 endpoint=127.0.0.1:36991 codec=hevc
-[2026-12-15 13:30:48.943] [info] [video_stream_manager.cpp:48] 视频解码线程已启动
-[2026-12-15 13:30:48.944] [info] [video_decoder.cpp:450] 已缓存码流内 HEVC VPS/SPS/PPS bytes=82，后续解码器重建优先使用
-[2026-12-15 13:30:48.944] [info] [video_stream_manager.cpp:136] 视频流已就绪 codec=hevc frame_bytes=13868 random_access=true fallback_extradata=true
-[2026-12-15 13:30:48.998] [info] [video_decoder.cpp:450] 已缓存码流内 HEVC VPS/SPS/PPS bytes=82，后续解码器重建优先使用
-[2026-12-15 13:30:49.020] [info] [video_decoder.cpp:450] 已缓存码流内 HEVC VPS/SPS/PPS bytes=82，后续解码器重建优先使用
-[2026-12-15 13:30:49.035] [info] [video_decoder.cpp:450] 已缓存码流内 HEVC VPS/SPS/PPS bytes=82，后续解码器重建优先使用
-[2026-12-15 13:30:49.066] [info] [video_decoder.cpp:450] 已缓存码流内 HEVC VPS/SPS/PPS bytes=82，后续解码器重建优先使用
-[2026-12-15 13:30:49.096] [info] [video_decoder.cpp:450] 已缓存码流内 HEVC VPS/SPS/PPS bytes=82，后续解码器重建优先使用
-[2026-12-15 13:30:49.126] [info] [video_decoder.cpp:450] 已缓存码流内 HEVC VPS/SPS/PPS bytes=82，后续解码器重建优先使用
-[2026-12-15 13:30:49.157] [info] [video_decoder.cpp:450] 已缓存码流内 HEVC VPS/SPS/PPS bytes=82，后续解码器重建优先使用
-[2026-12-15 13:30:49.187] [info] [video_decoder.cpp:450] 已缓存码流内 HEVC VPS/SPS/PPS bytes=82，后续解码器重建优先使用
-[2026-12-15 13:30:49.221] [info] [video_decoder.cpp:450] 已缓存码流内 HEVC VPS/SPS/PPS bytes=82，后续解码器重建优先使用
-[2026-12-15 13:30:49.250] [info] [video_stream_manager.cpp:149] 收到视频流管理器停止请求
-[2026-12-15 13:30:49.250] [info] [video_stream_receiver.cpp:126] 收到视频流接收器停止请求
-[2026-12-15 13:30:49.250] [info] [video_stream_receiver.cpp:250] 视频流接收循环已退出
-[2026-12-15 13:30:49.251] [info] [video_stream_manager.cpp:60] 视频解码线程已退出
-[2026-12-15 13:30:49.251] [info] [video_stream_manager.cpp:154] 视频流管理器已停止
-[2026-12-15 13:30:49.251] [info] [video_stream_manager.cpp:149] 收到视频流管理器停止请求
-[2026-12-15 13:30:49.251] [info] [video_stream_receiver.cpp:126] 收到视频流接收器停止请求
-[2026-12-15 13:30:49.251] [info] [video_stream_manager.cpp:154] 视频流管理器已停止
+test_video_receiver_reads_frame (test_sdk_python.SdkPythonTest.test_video_receiver_reads_frame) ... [2026-12-15 20:43:25.637] [info] [video_stream_receiver.cpp:114] 视频流接收器已就绪 local_endpoint=127.0.0.1:40292 receive_buffer_bytes=20971520
+[2026-12-15 20:43:25.637] [info] [video_decoder.cpp:92] HEVC 参数集使用内嵌 2026 测试向量 bytes=94 vps=true sps=true pps=true；若官方分辨率/编码器参数不同请用 --hevc-param-sets 替换
+[hevc_cuvid @ 0xee2ae40] Invalid pkt_timebase, passing timestamps as-is.
+[2026-12-15 20:43:25.900] [info] [video_decoder.cpp:361] 视频解码器已启用 codec=hevc decoder=hevc_cuvid hardware=true 参数集=兜底/外部
+[2026-12-15 20:43:25.900] [info] [video_stream_manager.cpp:35] 创建视频流管理器 endpoint=127.0.0.1:40292 codec=hevc
+[2026-12-15 20:43:25.901] [info] [video_stream_manager.cpp:48] 视频解码线程已启动
+[2026-12-15 20:43:25.901] [info] [video_decoder.cpp:450] 已缓存码流内 HEVC VPS/SPS/PPS bytes=82，后续解码器重建优先使用
+[2026-12-15 20:43:25.901] [info] [video_stream_manager.cpp:136] 视频流已就绪 codec=hevc frame_bytes=13868 random_access=true fallback_extradata=true
+[2026-12-15 20:43:25.940] [info] [video_decoder.cpp:450] 已缓存码流内 HEVC VPS/SPS/PPS bytes=82，后续解码器重建优先使用
+[2026-12-15 20:43:25.962] [info] [video_decoder.cpp:450] 已缓存码流内 HEVC VPS/SPS/PPS bytes=82，后续解码器重建优先使用
+[2026-12-15 20:43:25.992] [info] [video_decoder.cpp:450] 已缓存码流内 HEVC VPS/SPS/PPS bytes=82，后续解码器重建优先使用
+[2026-12-15 20:43:26.022] [info] [video_decoder.cpp:450] 已缓存码流内 HEVC VPS/SPS/PPS bytes=82，后续解码器重建优先使用
+[2026-12-15 20:43:26.052] [info] [video_decoder.cpp:450] 已缓存码流内 HEVC VPS/SPS/PPS bytes=82，后续解码器重建优先使用
+[2026-12-15 20:43:26.083] [info] [video_decoder.cpp:450] 已缓存码流内 HEVC VPS/SPS/PPS bytes=82，后续解码器重建优先使用
+[2026-12-15 20:43:26.113] [info] [video_decoder.cpp:450] 已缓存码流内 HEVC VPS/SPS/PPS bytes=82，后续解码器重建优先使用
+[2026-12-15 20:43:26.143] [info] [video_decoder.cpp:450] 已缓存码流内 HEVC VPS/SPS/PPS bytes=82，后续解码器重建优先使用
+[2026-12-15 20:43:26.174] [info] [video_decoder.cpp:450] 已缓存码流内 HEVC VPS/SPS/PPS bytes=82，后续解码器重建优先使用
+[2026-12-15 20:43:26.205] [info] [video_stream_manager.cpp:149] 收到视频流管理器停止请求
+[2026-12-15 20:43:26.205] [info] [video_stream_receiver.cpp:126] 收到视频流接收器停止请求
+[2026-12-15 20:43:26.205] [info] [video_stream_receiver.cpp:250] 视频流接收循环已退出
+[2026-12-15 20:43:26.205] [info] [video_stream_manager.cpp:60] 视频解码线程已退出
+[2026-12-15 20:43:26.205] [info] [video_stream_manager.cpp:154] 视频流管理器已停止
+[2026-12-15 20:43:26.205] [info] [video_stream_manager.cpp:149] 收到视频流管理器停止请求
+[2026-12-15 20:43:26.205] [info] [video_stream_receiver.cpp:126] 收到视频流接收器停止请求
+[2026-12-15 20:43:26.205] [info] [video_stream_manager.cpp:154] 视频流管理器已停止
 ok
 test_make_packets_header_and_shards (test_video_tools.FrameSplitTests.test_make_packets_header_and_shards) ... ok
 test_nal_type (test_video_tools.FrameSplitTests.test_nal_type) ... ok
@@ -67,6 +67,6 @@ test_split_frames_without_start_code_falls_back (test_video_tools.FrameSplitTest
 test_loopback_roundtrip (test_video_tools.UdpSendTests.test_loopback_roundtrip) ... ok
 
 ----------------------------------------------------------------------
-Ran 26 tests in 4.608s
+Ran 26 tests in 4.179s
 
 OK

@@ -1,5 +1,10 @@
 // linux_platform_backend_vulkan.cpp：Vulkan 设备与交换链——实例校验、错误回调、窗口交换链创建与清理。
 //
+// 上下游：初始化流程调用本文件建立表面与交换链，帧循环在尺寸或呈现状态变化时复用
+// CreateOrResizeWindow，关闭流程调用 CleanupVulkanWindow/CleanupVulkan。
+// 关键约束：队列族必须支持目标表面；呈现模式按请求和回退链选择；资源销毁须在设备空闲后，
+// 销毁后清空句柄以保证重复清理安全。
+//
 // 从 linux_platform_backend.cpp 拆出，Impl 声明见 linux_platform_backend_internal.hpp。
 #include "linux_platform_backend_internal.hpp"
 #include "app/perf_stats.hpp"
@@ -138,36 +143,64 @@ namespace RoboGo::platform {
 
         // 按配置选择呈现模式；候选链最后一项始终是必然支持的 FIFO。
         PresentModePreference preference = PresentModePreference::Fifo;
+        // 先把用户配置解析为呈现模式偏好；解析失败时保留默认 FIFO。
         if (!ParsePresentMode(performance_settings_.present_mode, preference)) {
+            // 未知配置值回退到 Vulkan 保证支持的 FIFO，避免把非法枚举传给选择函数。
             preference = PresentModePreference::Fifo;
         }
+        // 生成请求模式及有序回退链，FIFO 位于最终兜底位置。
         const auto chain = PresentModeFallbackChain(preference);
+        // 创建与偏好链等长的 Vulkan 呈现模式数组，未填写项由值初始化清零。
         std::array<VkPresentModeKHR, chain.size()> present_modes{};
+        // 逐项把平台偏好枚举转换为 Vulkan 呈现模式枚举。
         for (std::size_t i = 0; i < chain.size(); ++i) {
+            // 按候选偏好选择对应的 Vulkan 常量。
             switch (chain[i]) {
+                // FIFO 松弛模式对应 VK_PRESENT_MODE_FIFO_RELAXED_KHR。
                 case PresentModePreference::FifoRelaxed:
+                    // 写入松弛 FIFO 候选；同一行的 break 结束当前 switch 分支。
                     present_modes[i] = VK_PRESENT_MODE_FIFO_RELAXED_KHR; break;
+                // 邮箱模式对应 VK_PRESENT_MODE_MAILBOX_KHR。
                 case PresentModePreference::Mailbox:
+                    // 写入邮箱候选并结束当前分支。
                     present_modes[i] = VK_PRESENT_MODE_MAILBOX_KHR; break;
+                // 立即呈现模式对应 VK_PRESENT_MODE_IMMEDIATE_KHR。
                 case PresentModePreference::Immediate:
+                    // 写入立即呈现候选并结束当前分支。
                     present_modes[i] = VK_PRESENT_MODE_IMMEDIATE_KHR; break;
+                // 标准 FIFO 以及未知枚举值统一映射到 VK_PRESENT_MODE_FIFO_KHR。
                 case PresentModePreference::Fifo:
+                // 标准 FIFO 与未知枚举值共用最终兜底分支。
                 default:
+                    // 写入标准 FIFO 候选并结束 switch。
                     present_modes[i] = VK_PRESENT_MODE_FIFO_KHR; break;
             }
         }
+        // 交给 ImGui 辅助函数按数组顺序选择设备和表面实际支持的模式。
         main_window_data_.PresentMode = ImGui_ImplVulkanH_SelectPresentMode(
+                // 选择呈现模式参数续行：物理设备与窗口表面。
                 physical_device_, main_window_data_.Surface, present_modes.data(),
+                // 选择呈现模式参数续行：候选模式与数量。
                 static_cast<int>(present_modes.size()));
+        // 记录配置请求值与最终选择结果，min_images 是请求的最小图像数而非最终实际数量。
         SPDLOG_INFO("Vulkan present mode requested={} actual={} min_images={}",
+                    // 解析呈现模式参数续行：配置的呈现模式。
                     performance_settings_.present_mode,
+                    // 解析呈现模式参数续行：默认呈现模式与最小图像数。
                     static_cast<int>(main_window_data_.PresentMode), min_image_count_);
+        // 实际模式名称先设为 unknown，只有命中已知 Vulkan 枚举时才替换。
         const char *actual_name = "unknown";
+        // 把驱动返回的实际呈现模式转换为稳定的统计/日志文本。
         switch (main_window_data_.PresentMode) {
+            // 标准 FIFO 的统计名称。
             case VK_PRESENT_MODE_FIFO_KHR: actual_name = "fifo"; break;
+            // 松弛 FIFO 的统计名称。
             case VK_PRESENT_MODE_FIFO_RELAXED_KHR: actual_name = "fifo_relaxed"; break;
+            // 邮箱模式的统计名称。
             case VK_PRESENT_MODE_MAILBOX_KHR: actual_name = "mailbox"; break;
+            // 立即模式的统计名称。
             case VK_PRESENT_MODE_IMMEDIATE_KHR: actual_name = "immediate"; break;
+            // 驱动返回其他模式时保留 unknown，不猜测协议或扩展语义。
             default: break;
         }
 

@@ -39,6 +39,7 @@ bool is_control_watchdog_expired();
 // 盲操模式：飞镖致盲/官方界面遮挡时，用最小 HUD 覆盖层保留图传与自身关键数据。
 // F5 切换；只影响呈现，不改变控制链路。
 bool is_blind_mode();
+// 翻转盲操模式开关并记录日志。
 void toggle_blind_mode();
 
 /**
@@ -46,6 +47,7 @@ void toggle_blind_mode();
  *        stop_keyboard_mouse_publisher，再停 MQTT）。
  */
 void start_keyboard_mouse_publisher(RoboGo::io::MqttClient &mqtt_client);
+// 停止并回收键鼠上报线程（幂等）。
 void stop_keyboard_mouse_publisher();
 
 /**
@@ -122,6 +124,7 @@ void send_map_marker_now(RoboGo::io::MqttClient &mqtt_client, float map_x, float
  *       "空中系统操作手"和"指挥手"，因此必须单独记一个角色标志。
  */
 bool is_commander_role();
+// 设置指挥手身份；取消身份时会同步关闭指挥台。
 void set_commander_role(bool enabled);
 
 /**
@@ -133,6 +136,7 @@ bool is_commander_console_active();
  * @brief 打开/关闭指挥台。打开时自动退出比赛模式，保证鼠标箭头可见、键鼠不被捕获。
  */
 void enter_commander_console();
+// 关闭指挥台并回到开局面板（保留登录连接）。
 void exit_commander_console();
 
 /**
@@ -146,6 +150,7 @@ void maybe_auto_enter_commander_console(RoboGo::io::MqttClient &mqtt_client);
  * @note 说明：叠加层来自 2027 官方场地高度掩膜——橙=高于 0.22 m，蓝=0.15~0.22 m，地面透明。放在这里是因为 HUD 小地图和指挥台战术地图都要读同一个状态。
  */
 bool is_terrain_overlay_enabled();
+// 切换地形分层叠加开关（M 键）。
 void toggle_terrain_overlay();
 
 // 说明：原来的 leave_commander_console（退出指挥台并断开登录）已删除。

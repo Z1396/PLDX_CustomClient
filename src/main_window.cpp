@@ -1,4 +1,9 @@
 // main_window.cpp：主窗口实现——MQTT 下行消息分发与状态刷新、各面板布局调度、自定义控制包下发，以及本车/系统日志的维护。
+//
+// 线程模型：本文件的界面构建函数只在主线程 ImGui 帧内调用；HandleMqttMessage 由主循环
+//           在消费下行队列时调用，因此 State 的常规更新不需要在这里额外加锁。
+// 布局约定：以 1280×800 为设计基准，所有尺寸乘 ImGui::GetScale()；窗口按创建顺序叠放，
+//           覆盖层必须最后创建。
 // [pch-split] 本模块显式依赖（原由全局 pch.hpp 隐式提供）
 #include "imgui.h"
 #include "imgui_stdlib.h"
@@ -233,8 +238,11 @@ bool ShowMainWindow(const State &state,
     maybe_auto_enter_commander_console(mqtt_client);
 
     // F5 盲操模式：飞镖致盲/官方界面遮挡时的最小 HUD；指挥台内不启用。
+    // 文本输入时不抢 F5，避免在输入框中误切换。
     if (!is_commander_console_active() && !ImGui::GetIO().WantTextInput &&
+        // false 表示不要求按键重复，只在按下沿触发一次。
         ImGui::IsKeyPressed(ImGuiKey_F5, false)) {
+        // 翻转全局盲操开关；覆盖层在本函数末尾绘制。
         toggle_blind_mode();
     }
 
@@ -243,7 +251,9 @@ bool ShowMainWindow(const State &state,
     // 这里保证任何路径（按钮 / 状态异常 / 断线恢复）关掉指挥台但没登出时，立刻回到指挥台。
     // 指挥手的「返回」走的是登出（清角色 + 清 client_id），登出后本条件不成立，能正常回到身份选择页。
     if (is_commander_role() && !is_commander_console_active() &&
+        // 只有连接仍在线才强制回指挥台；断线时允许停留在登录/重连界面。
         mqtt_client.get_connection_state() == RoboGo::io::MqttClient::ConnectionState::Connected) {
+        // 恢复指挥台界面，不重新建立 MQTT 连接。
         enter_commander_console();
     }
 
@@ -251,67 +261,92 @@ bool ShowMainWindow(const State &state,
     // 这里直接分流并返回，避免两套布局在同一帧里互相压盖（指挥台自己会画顶栏、地图与指令区）。
     // 指挥台已打开
     if (is_commander_console_active()) {
-        // 状态 + MQTT（指挥台要下发哨兵/飞镖/地图标记）
+        // 状态 + MQTT（指挥台要下发哨兵/飞镖/地图标记）。
         ShowCommanderPanel(state, mqtt_client,
-                           // 现场画面预览
+                           // 现场画面预览纹理。
                            background_video_texture_ref, background_video_size, background_video_display_ready,
-                           // 现场预览同样按 180° 方向显示
+                           // 现场预览同样按 180° 方向显示。
                            udp_video_inverted,
-                           // 战术地图底图
+                           // 战术地图底图。
                            mini_map_texture_ref, mini_map_texture_size,
-                           // 地形分层叠加层（M 开关）
+                           // 地形分层叠加层（M 开关）。
                            mini_map_terrain_texture_ref, mini_map_terrain_texture_size);
-        // 协议调试页默认隐藏（F3 开关），指挥台模式下同样可查
+        // 协议调试页默认隐藏（F3 开关），指挥台模式下同样可查。
         RoboGo::panel::ShowProtocolPanel(state, mqtt_client);
-        // 指挥台内没有翻转按钮，直接返回
+        // 指挥台内没有翻转按钮，直接返回 false，避免继续绘制普通 HUD。
         return false;
     }
     // 图传背景：就绪时正常铺满；比赛中断流时保留最后一帧并叠加“图传中断”遮罩。
     // 之前断流直接把图传整块撤掉，操作手只看到黑屏，无法判断是“没画面”还是“程序卡死”；
     // 冻帧 + 明确遮罩既能保留最后态势，又不会让人把旧画面误当成实时画面。
+    // 纹理句柄有效是绘制背景的前提；仅有“可显示”状态而句柄无效时不能采样。
     const bool background_video_texture_valid =
+            // 条件续行：视频纹理句柄有效。
             background_video_texture_ref.GetTexID() != ImTextureID_Invalid;
+    // 比赛中、曾经有有效纹理但当前超时：保留最后一帧作为冻帧背景。
     const bool background_video_frozen =
+            // 条件续行：比赛模式且纹理有效但未就绪。
             is_in_game_mode() && background_video_texture_valid && !background_video_display_ready;
+    // 实时可显示或比赛中的冻帧都绘制；从未收到帧时不画背景，由开局面板/遮罩处理。
     if (background_video_texture_valid && (background_video_display_ready || background_video_frozen)) {
+        // 默认 UV 覆盖整张纹理。
         ImVec2 uv0(0.0f, 0.0f);
+        // 纹理 UV 右下角默认 (1,1)。
         ImVec2 uv1(1.0f, 1.0f);
-        // 主画面方向修正
+        // 主画面方向修正：只改采样坐标。
         RoboGo::ui::FlipUv180(udp_video_inverted, uv0, uv1);
+        // 使用背景绘制列表把视频铺到整个主视口；它位于所有 ImGui 窗口之下。
         ImGui::GetBackgroundDrawList()->AddImage(background_video_texture_ref, ImVec2(0, 0),
-                                                 // 铺满背景层
+                                                 // 右下角使用视口尺寸，实现全屏拉伸。
                                                  viewport->Size, uv0, uv1);
     }
     // 【2027 变更】英雄部署模式已在 2027 协议中删除，原叠加在视频上的辅助标尺一并移除。
 
     // 顶部 HUD：定稿改为全视口自绘覆盖层（居中状态胶囊 + 左右各 300px 的队伍条）。
     // 队伍条从 y=18 起、延伸到约 219px，窗口仍覆盖全屏，避免队伍条或被后续浮层裁剪。
+    // 顶部 HUD 使用覆盖全屏的无边框窗口，避免队伍条超出窗口裁剪区。
     ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
+    // 顶部 HUD 窗口覆盖整个主视口。
     ImGui::SetNextWindowSize(viewport->Size, ImGuiCond_Always);
+    // 绘制顶部比分、阶段、倒计时与左右队伍条。
     ShowHeaderPanel(state);
 
     // 定稿的纵向分区：队伍条上移到 y=18，底部约 219px；日志 / Buff 面板紧贴其下，
     // 把左右上角与队伍条下方的空白全部收掉。本车卡与控制度带仍贴底。
+    // 顶部内容区下沿：日志与 Buff 面板从 230 设计像素开始，避开队伍条。
     const float hud_top_area = 230.0f * ui_scale;
+    // 左右面板与屏幕边缘的统一边距。
     const float side_margin = 24.0f * ui_scale;
+    // 左下本车卡固定宽高。
     const float self_card_width = 322.0f * ui_scale;
+    // 本车卡高度固定 168 设计像素。
     const float self_card_height = 168.0f * ui_scale;
+    // 本车卡顶部 y：视口高度 - 卡高 - 底边距。
     const float self_card_top = viewport->Size.y - self_card_height - side_margin;
 
     // 左下角本车卡（固定尺寸，与定稿一致；不再按字体行数估算）。
     ImGui::SetNextWindowPos(ImVec2(side_margin, self_card_top), ImGuiCond_Always);
+    // 设置本车卡固定尺寸。
     ImGui::SetNextWindowSize(ImVec2(self_card_width, self_card_height), ImGuiCond_Always);
+    // 绘制血量、热量、弹量等本车状态。
     ShowRobotStatusPanel(state);
 
     // 左侧事件流：从队伍条下方开始，到本车卡上方结束，宽度与队伍条一致。
     // 高度只占可用空间的一半：原来铺满整列，长串日志在照片/录像里过于抢眼；
     // 保底 140px，同时不超过可用高度，避免小窗口下压到本车卡。
+    // 左侧日志区顶部与 HUD 内容区对齐。
     const float left_panel_top = hud_top_area;
+    // 本车卡上方剩余高度；扣除 8px 间距，且不允许负数。
     const float left_panel_available = std::max(0.0f, self_card_top - left_panel_top - 8.0f * ui_scale);
+    // 日志高度取“剩余空间的一半”，但至少 140px；若可用空间更小则取可用值，避免侵入本车卡。
     const float left_panel_height = std::min(left_panel_available,
+                                             // 参数续行：左侧面板宽度。
                                              std::max(140.0f * ui_scale, left_panel_available * 0.5f));
+    // 定位左侧日志窗口，宽度固定 300 设计像素。
     ImGui::SetNextWindowPos(ImVec2(side_margin, left_panel_top), ImGuiCond_Always);
+    // 设置左侧日志面板宽高。
     ImGui::SetNextWindowSize(ImVec2(300.0f * ui_scale, left_panel_height), ImGuiCond_Always);
+    // 绘制本车/系统日志。
     ShowLogPanel(state);
 
     // 本帧是否请求翻转 UDP 画面：按钮在登录控制面板里，比赛中不再有（键盘 I 仍可用）。
@@ -348,17 +383,17 @@ bool ShowMainWindow(const State &state,
 
     // 右下：小地图（按 28:15 标准场地比例计算高度）。
     // 右侧整栏宽度 20% → 24%：20% 时地图只有 ~380px 宽，地形缩得看不清，标点也显得很大。
-    // 右侧栏（小地图 + Buff 面板）占全宽比例
+    // 右侧栏（小地图 + Buff 面板）占全宽比例。
     const float right_column_ratio = 0.24f;
-    // 小地图宽度=全宽 24%
+    // 小地图宽度=全宽 24%。
     float mini_map_width = viewport->Size.x * right_column_ratio;
-    // 小地图高度按 28:15 标准场地比例换算
+    // 小地图高度按 28:15 标准场地比例换算。
     float mini_map_height = mini_map_width / 28 * 15;
-    // 小地图定位到右下角
+    // 小地图定位到右下角。
     ImGui::SetNextWindowPos(ImVec2(viewport->Size.x - mini_map_width, viewport->Size.y - mini_map_height), ImGuiCond_Always);
-    // 小地图尺寸
+    // 设置小地图窗口尺寸。
     ImGui::SetNextWindowSize(ImVec2(mini_map_width, mini_map_height));
-    // 状态与 MQTT（标记模式要下发坐标）
+    // 状态与 MQTT（标记模式要下发坐标）。
     ShowMiniMap(state, mqtt_client,
                 // 底图
                 mini_map_texture_ref, mini_map_texture_size,
@@ -366,11 +401,15 @@ bool ShowMainWindow(const State &state,
                 mini_map_terrain_texture_ref, mini_map_terrain_texture_size);
 
     // 右侧中部：增益/Buff 面板。从队伍条下沿（230px）开始，避免互相压盖。
-    // Buff 面板宽度与小地图同宽，保证右边缘对齐
+    // Buff 面板宽度与小地图同宽，保证右边缘对齐。
     float buff_panel_width = viewport->Size.x * right_column_ratio;
+    // Buff 高度：从 HUD 顶部到小地图上沿，最小为 0，避免小窗口出现负尺寸。
     float buff_panel_height = std::max(0.0f, viewport->Size.y - hud_top_area - mini_map_height);
+    // 定位在右上角队伍条下方、小地图上方。
     ImGui::SetNextWindowPos(ImVec2(viewport->Size.x - buff_panel_width, hud_top_area), ImGuiCond_Always);
+    // 设置 Buff 面板窗口尺寸。
     ImGui::SetNextWindowSize(ImVec2(buff_panel_width, buff_panel_height));
+    // 绘制当前生效的 Buff 列表。
     ShowBuffPanel(state);
 
     // 底部信息条。
@@ -385,10 +424,11 @@ bool ShowMainWindow(const State &state,
     ShowEventToasts(state);
     // 控制链路看门狗告警（300ms 无成功上报）
     ShowControlHealthBanner();
-    // 图传断流遮罩
+    // 图传断流遮罩：比赛中且视频未就绪时提示冻帧/等待，不接管输入。
     RoboGo::app::detail::ShowVideoHealthMask(background_video_display_ready, background_video_texture_valid);
+    // F5 盲操覆盖层最后绘制，确保压住普通 HUD；其内部会在 F3 打开时自行让位。
     RoboGo::app::detail::ShowBlindOverlay(state, background_video_texture_ref, background_video_display_ready,
-                     // F5 盲操覆盖层
+                     // 参数续行：UDP 视频翻转标记。
                      udp_video_inverted);
     // 性能浮层(默认隐藏，F12 呼出；内部自行判断可见性)
     RoboGo::panel::ShowPerformancePanel();
@@ -429,6 +469,7 @@ void UpdateState(State &state) {
                 const int ttl = left_time > 3 ? left_time : 3;
                 // 已持续时间 >= 存活时间 → 判定过期，返回 true 触发删除
                 return elapsed >= ttl;
+            // lambda 结束：覆盖层绘制回调。
             });
 
     // 前后条数相减即本次清理掉的条数
@@ -456,5 +497,6 @@ void HandleMqttMessage(State &state,
 {
     // 下行分发未使用该参数，显式转换以抑制未使用警告
     (void) mqtt_client;
+    // 转交统一 MQTT 分发表处理该 topic。
     RoboGo::mqtt::DispatchMqttMessage(state, topic, payload);
 }

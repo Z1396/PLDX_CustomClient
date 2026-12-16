@@ -6,6 +6,8 @@
 #include "imgui.h"
 // [/pch-split]
 
+// 数据来源为 app::perf::Snapshot 的一次性只读快照；F12 显隐状态也由 app::perf 维护。
+// 显示顺序为网络 UDP、重组、解码、RGBA 显示，以及界面/整帧/Present 近似指标。
 namespace RoboGo::panel {
 
 /**

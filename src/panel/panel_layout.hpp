@@ -13,10 +13,10 @@ namespace RoboGo::panel {
 // 按钮层级：一屏只保留一个 Primary（实心主操作），其余为 Secondary（幽灵按钮）。
 // Selected 用于队伍/机器人选中态（保留红蓝色相但降饱和），Danger 仅用于退出登录等破坏性操作。
 enum class ButtonVariant {
-    Secondary,
-    Selected,
-    Primary,
-    Danger,
+    Secondary,  // 次级操作：半透明中性背景，弱视觉权重
+    Selected,   // 队伍/机器人等选中态：保留传入色相并降饱和
+    Primary,    // 主操作：实心强调色，一屏原则上只出现一个
+    Danger,     // 破坏性操作：低饱和红色警示
 };
 
 // 按钮配色与尺寸样式：常态/悬停/按下三色 + 内边距 + 圆角 + 层级。
@@ -126,6 +126,7 @@ ScopedStyle MakeMouseSensitivitySliderStyle();
 ScopedStyle MakeWindowStyle(const ImVec4 &background_color, float rounding, const ImVec2 &padding);
 
 // 绘制一段带颜色的面板标题（文字 + 分隔线 + 间距）。
+// title 为以空字符结尾的标题文本；color 是调用方的语义色，内部会统一柔化降饱和。
 void DrawPanelTitle(const char *title, const ImVec4 &color);
 
 // 把若干可见子面板横向排成一行，并均分宽度（隐藏不可见项）。name 为子窗口标识，frame_row_count 控制行高。

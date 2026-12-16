@@ -227,6 +227,7 @@ void initialize(std::string_view application_name, const bool invert_udp_video, 
             g_network_capture_stream.open(g_network_capture_path, std::ios::binary | std::ios::trunc);
             // 打开失败说明目录/权限/磁盘有问题
             if (!g_network_capture_stream.is_open()) {
+                // 警告日志：网络抓包文件打开失败时自动关闭抓包。
                 SPDLOG_WARN("无法打开网络抓包文件，本次运行已自动关闭抓包 path={}（日志与界面不受影响）",
                             // 只告警：绝不能因为抓包失败让客户端起不来
                             g_network_capture_path.string());
@@ -286,6 +287,7 @@ void initialize(std::string_view application_name, const bool invert_udp_video, 
                         // 视频翻转开关
                         invert_udp_video);
         }
+    // 日志注册 lambda 结束。
     });
 }
 
@@ -300,7 +302,9 @@ CaptureMode ParseCaptureMode(std::string_view text) {
     std::transform(normalized.begin(), normalized.end(), normalized.begin(),
                    // 只处理 ASCII 字母，避免依赖 <cctype> 与 locale
                    [](unsigned char character) {
+                       // 十六进制大写字符判断与转换。
                        return (character >= 'A' && character <= 'Z') ? static_cast<char>(character - 'A' + 'a') : static_cast<char>(character);
+                   // 捕获回调 lambda 结束。
                    });
     // 关闭
     if (normalized == "off" || normalized == "none" || normalized == "0") {

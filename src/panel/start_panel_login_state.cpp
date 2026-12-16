@@ -2,6 +2,11 @@
 //
 // 从 start_panel_login.cpp 拆出：连接状态文案/配色、MQTT 地址解析、
 // 弹药/飞镖/性能面板状态，以及性能选择用到的单选控件。
+//
+// 数据流：MQTT 地址解析只修改输出参数和错误串；飞镖/性能 Get*State 会把 State 中
+// 的远端同步合并进进程级选择态。性能同步以接收时间戳去重，并在本地下发后 5 秒
+// 静默期内忽略回流，避免旧状态覆盖刚提交的选择。
+// 不变量：这些状态仅由 UI 线程访问；地址端口规范化为数字串并限制在 1~65535。
 #include "start_panel_internal.hpp"
 
 #include "imgui.h"
@@ -11,22 +16,34 @@
 
 namespace RoboGo::panel::detail {
 
+// 本地下发性能选择后，忽略远端旧同步的时间窗口。
 constexpr auto kPerformanceSelectionRemoteSyncIgnoreDuration = std::chrono::seconds(5);
 
+// 队伍/身份选择态的唯一访问入口。
 TeamRobotSelectionState &GetTeamRobotSelectionState() {
+    // 首次调用默认红队、第一个登录槽位。
     static TeamRobotSelectionState selection_state;
+    // 返回可写引用，供按钮点击更新。
     return selection_state;
 }
 
+// 地址输入态的唯一访问入口；mqtt_client 仅用于首次填充。
 MqttServerAddressState &GetMqttServerAddressState(RoboGo::io::MqttClient &mqtt_client) {
+    // 默认输入为 127.0.0.1:3333，初始化后保留用户编辑。
     static MqttServerAddressState mqtt_server_state;
+    // 每个进程只从客户端 endpoint 同步一次，避免每帧覆盖输入。
     if (!mqtt_server_state.initialized) {
+        // 取出当前 host/port；返回值用于填充输入框。
         const auto [host, port] = mqtt_client.get_server_endpoint();
+        // 两者都非空才覆盖默认地址，空 endpoint 时保留默认值。
         if (!host.empty() && !port.empty()) {
+            // 按 host:port 形式拼接，IPv6 原始 host 的显示也依赖这一既有格式。
             mqtt_server_state.input = host + ":" + port;
         }
+        // 标记初始化完成，后续不再用客户端值覆盖正在编辑的文本。
         mqtt_server_state.initialized = true;
     }
+    // 返回可写地址状态。
     return mqtt_server_state;
 }
 

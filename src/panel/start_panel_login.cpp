@@ -2,6 +2,11 @@
 //
 // 从 start_panel.cpp 拆出；共享状态与样式统一放在 start_panel_internal.hpp，
 // 与登录无关的面板状态/选择控件放在 start_panel_login_state.cpp。
+//
+// 登录状态机：Idle/Connecting/Failed 显示完整表单，Connected 切换为退出面板；
+// 点击登录只负责规范化地址、保存配置并设置 endpoint/client_id，真正连接由 MQTT 客户端执行。
+// 布局：队伍与身份按钮等宽分配，高度使用 1280×800 基准值乘 DPI；
+// 登录容器优先采用上一帧实测高度，避免固定行数估算误差裁掉最后一排按钮。
 #include "start_panel_internal.hpp"
 
 #include "imgui.h"
@@ -16,6 +21,7 @@
 
 namespace RoboGo::panel::detail {
 
+// 队伍 × 登录槽位到协议 robot_id 的集中映射。
 using RoboGo::app::robot_registry::kLoginRobotIds;
 
 /**
@@ -218,6 +224,7 @@ void ShowLoginRobotSelection(TeamRobotSelectionState &selection_state) {
     const int robot_count = static_cast<int>(kLoginRobotNames.size());
     // 相邻控件水平间距
     const float button_gap = ImGui::GetStyle().ItemSpacing.x;
+    // 总可用宽度先扣除 robot_count-1 个间距，再均分给所有身份按钮。
     const float button_width = (ImGui::GetContentRegionAvail().x - button_gap * static_cast<float>(robot_count - 1)) /
                                // 按数量等分宽度（间隙数为数量减一）
                                static_cast<float>(robot_count);
@@ -274,13 +281,17 @@ void ShowMqttServerEndpointInput(RoboGo::io::MqttClient &mqtt_client) {
         constexpr const char *kLocalEndpoint = "127.0.0.1:3333";
         // 2027 正式赛场地址
         constexpr const char *kCompetitionEndpoint = "192.168.12.1:3333";
+        // 当前原文是否正好是本地快捷地址。
         const bool at_local = mqtt_server_state.input == kLocalEndpoint;
+        // 当前原文是否正好是赛场快捷地址；其他输入均归为手动。
         const bool at_competition = mqtt_server_state.input == kCompetitionEndpoint;
         // 一个切换键：按当前地址显示「本地 / 比赛 / 手动」，点击在本地与比赛之间轮换。
         const char *mode_label = at_local ? "本地" : (at_competition ? "比赛" : "手动");
+        // 按钮宽度取三种文案的最大宽度，避免切换“本地/比赛/手动”时输入框跳动。
         const float toggle_button_width =
-                std::max({ImGui::CalcTextSize("本地").x, ImGui::CalcTextSize("比赛").x,
-                          ImGui::CalcTextSize("手动").x})
+                std::max({ImGui::CalcTextSize("本地").x, ImGui::CalcTextSize("比赛").x,  // 取三种模式文案宽度的最大值。
+                          ImGui::CalcTextSize("手动").x})  // max 的参数列表结束。
+                // 加上按钮左右内边距。
                 + ImGui::GetStyle().FramePadding.x * 2.0f;
         // 输入框让出按钮宽度
         const float input_width = ImGui::GetContentRegionAvail().x - toggle_button_width - ImGui::GetStyle().ItemSpacing.x;
@@ -295,15 +306,18 @@ void ShowMqttServerEndpointInput(RoboGo::io::MqttClient &mqtt_client) {
         ImGui::SameLine();
         // 点击轮换：本地 ⇄ 比赛
         if (ImGui::Button(mode_label)) {
+            // 本地时切比赛；比赛或手动时统一切回本地，手动原文不单独保存。
             mqtt_server_state.input = at_local ? kCompetitionEndpoint : kLocalEndpoint;
             // 清掉旧的解析错误
             mqtt_server_state.error_message.clear();
             // 记录操作，便于复盘
             SPDLOG_INFO("MQTT 地址切换为 {}:{}",
+                        // at_local 是切换前状态，因此日志记录的是将要前往的模式。
                         at_local ? "比赛" : "本地", mqtt_server_state.input);
         }
         // 悬停说明
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
+            // 说明两个快捷地址及“手动”标签的含义，不改变输入内容。
             ImGui::SetTooltip("点击切换：本地 127.0.0.1:3333 ⇄ 比赛 192.168.12.1:3333\n手动输入的地址会显示为「手动」");
         }
     }   // 结束作用域（ScopedStyle 析构自动弹样式）

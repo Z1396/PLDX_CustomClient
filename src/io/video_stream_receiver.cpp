@@ -1,10 +1,13 @@
 // 实现 VideoStreamReceiver 的构造、stop() 与接收主协程 receive_loop()。
-// receive_loop() 在共用的 Boost.Asio io_context 上以 detached 协程持续接收图传 UDP 包，
-// 按 network_capture 格式记录原始负载后回调 on_receive_packet（交给 FFmpeg 解码 Worker）。
-// 异步模型：与 MQTT 共用同一 IO 线程；收包为 async_receive_from awaitable，停止时关闭 socket
-// 使挂起的异步等待立即出错返回，循环据此退出。
+// receive_loop() 在调用方提供的 Boost.Asio io_context 上以 detached 协程持续接收 UDP 数据报，
+// 按 network_capture 格式记录原始负载后回调 on_receive_packet；正常下游只复制入分片队列。
+// 异步模型：当前应用给视频接收使用独立 video_io_context_/video_io_thread_，并不强制与 MQTT 共用；
+// 收包为 async_receive_from awaitable，stop() 关闭 socket 可促使挂起接收出错返回。
+// 本层不解析包长字段、帧序号或分片号；length 就是 Asio 返回的本次数据报字节数。
+// stop() 不 join，也不主动唤醒重绑定时器；析构前必须确保协程随 IO 线程退出。
 // 容错策略（2027 赛场要求"图传断了 UI 仍可用"）：
-// 1) 打开/绑定全程用 error_code，端口被占用也不抛异常、不影响客户端启动；
+// 1) open/bind 失败路径使用 error_code，端口被占用不会沿该路径抛出、不影响客户端启动；
+//    成功日志中的 local_endpoint() 仍使用可能抛异常的重载；
 // 2) 收包出错不退出协程，而是关闭 socket、退避 200ms 后重绑，网线抖动/图传发送端重启都能自愈；
 // 3) 从未绑定成功时每 500ms 重试一次，等占用端口的进程退出后自动接上。
 // 依赖：Boost.Asio（UDP + 协程）、spdlog、RoboGo::logging（网络抓包）。
@@ -50,9 +53,9 @@ namespace RoboGo::io {
           on_receive_packet(on_receive_packet) {
         // 首次绑定失败（最常见原因是端口被上一个没退干净的实例占用）
         if (!OpenAndBind()) {
-            SPDLOG_ERROR("视频流首次绑定失败，将在后台每 {}ms 重试一次 endpoint={}:{}",
-                         kBindRetryDelay.count(),
-                         listen_endpoint.address().to_string(),
+            SPDLOG_ERROR("视频流首次绑定失败，将在后台每 {}ms 重试一次 endpoint={}:{}",  // 首次绑定失败日志：说明后台仍会按固定间隔重试。
+                         kBindRetryDelay.count(),  // 重试间隔，单位毫秒。
+                         listen_endpoint.address().to_string(),  // 监听地址文本；下一行给出端口。
                          // 明确告诉现场：客户端仍会启动，只是暂时没有画面
                          listen_endpoint.port());
         }
@@ -88,7 +91,7 @@ namespace RoboGo::io {
         socket.set_option(boost::asio::socket_base::receive_buffer_size(kReceiveBufferBytes), error_code);
         // 缓冲区设置失败不阻断收包
         if (error_code) {
-            SPDLOG_WARN("设置视频流接收缓冲区失败 message={} 请求值={}", error_code.message(), kReceiveBufferBytes);
+            SPDLOG_WARN("设置视频流接收缓冲区失败 message={} 请求值={}", error_code.message(), kReceiveBufferBytes);  // setsockopt 失败不致命；记录错误文本和请求的缓冲区字节数。
             // 清掉错误码，继续 bind
             error_code.clear();
         }
@@ -96,9 +99,9 @@ namespace RoboGo::io {
         socket.bind(listen_endpoint, error_code);
         // 端口被占用/权限不足
         if (error_code) {
-            SPDLOG_ERROR("绑定视频流端口失败 endpoint={}:{} message={}（端口可能被其它程序占用）",
-                         listen_endpoint.address().to_string(),
-                         listen_endpoint.port(),
+            SPDLOG_ERROR("绑定视频流端口失败 endpoint={}:{} message={}（端口可能被其它程序占用）",  // bind 失败日志：提示 endpoint、系统错误及端口占用可能。
+                         listen_endpoint.address().to_string(),  // 监听地址文本。
+                         listen_endpoint.port(),  // 监听端口。
                          // 现场最常见的原因：上一个 RoboGo 实例还没退干净
                          error_code.message());
             // 关掉半开的 socket，避免句柄泄漏
@@ -139,15 +142,16 @@ namespace RoboGo::io {
 
     /**
      * @brief UDP 接收主协程：循环接收图传数据包并投递给解码管线；出错时自愈重绑。
-     * @note 思路：用固定 64KB 缓冲接收每个 UDP 包，记录原始负载（rx）后回调 on_receive_packet；收包异常时区分"主动停止"与"运行异常"，后者关闭 socket、
-     *        退避后重绑并继续，不退出协程。
+     * @note 思路：用 65535 字节复用缓冲接收每个 UDP 数据报，记录原始负载（rx）后回调；
+     *        收包异常时区分“主动停止”与“运行异常”，后者关闭 socket、退避后重绑。
+     *        as_tuple 只收口网络等待错误；日志、回调或内存分配抛出的异常没有在本协程捕获。
      */
     // co_spawn 时进入，直到 stop() 才返回
     boost::asio::awaitable<void> VideoStreamReceiver::receive_loop() {
-        // UDP 单包最大 64KB（以太网 MTU 常见上限的保守值）
+        // 65535 字节缓冲，足以覆盖 IPv4 UDP 载荷的理论上限；不代表以太网 MTU。
         // 注意：该缓冲在循环内复用，每次迭代覆盖写入；on_receive_packet 必须在本次回调内完成拷贝/解析，
         //       不可跨迭代持有 data 指针，否则下一包到达后内容即被覆盖。
-        // 65535 字节 = UDP 载荷理论最大值，一次最多收满一整个数据报
+        // 若数据报超过缓冲容量，本层不检查 truncation，也不按私有协议长度字段裁剪。
         std::vector<uint8_t> buffer(65535);
         // 记录每个 UDP 数据报的发送方地址（IP:端口），用于日志与抓包溯源
         boost::asio::ip::udp::endpoint sender_endpoint;
@@ -198,9 +202,9 @@ namespace RoboGo::io {
                     // 退出循环
                     break;
                 }
-                SPDLOG_WARN("视频流接收中断 code={} message={}，{}ms 后重绑",
-                            static_cast<long long>(recv_ec.value()),
-                            recv_ec.message(),
+                SPDLOG_WARN("视频流接收中断 code={} message={}，{}ms 后重绑",  // 接收中断日志：区分主动停止与运行期错误，并告知将退避重绑。
+                            static_cast<long long>(recv_ec.value()),  // Asio 错误码数值。
+                            recv_ec.message(),  // Asio 错误文本；下一行是重绑等待毫秒数。
                             // 记录原因，现场能凭这条日志区分"网线"与"图传端"
                             kRebindDelay.count());
                 // 关闭时的错误码（忽略即可）
